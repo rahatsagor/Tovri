@@ -29,6 +29,25 @@ final class EditorCoreRegressionTests: XCTestCase {
         return d
     }
 
+    func testCaretColumnExpandsTabsOnLinesOfAnyLength() {
+        // 4-wide tabs: a tab moves to the next multiple of 4. The line is read 4,096 units at a time.
+        let long = String(repeating: "ab\tc", count: 3_000) + "\té😀\tend"
+        let e = makeEditor("x\ty\n" + long + "\nlast")
+        defer { e.close() }
+        let tv = e.textView
+        XCTAssertEqual(e.document.indentWidth, 4)
+        XCTAssertEqual([0, 1, 2, 3].map { tv.visualColumn(of: $0, lineStart: 0) }, [0, 1, 4, 5])
+        let units = Array(long.utf16)
+        let start = e.document.lines.start(of: 1)
+        var expected = [0]
+        for u in units { expected.append(u == 9 ? expected.last! + 4 - expected.last! % 4 : expected.last! + 1) }
+        for at in [0, 1, 3, 4, 4_095, 4_096, 4_097, 8_192, 11_999, units.count - 1, units.count] {
+            XCTAssertEqual(tv.visualColumn(of: start + at, lineStart: start), expected[at], "column \(at)")
+        }
+        XCTAssertEqual(tv.visualColumn(of: e.document.length, lineStart: e.document.lines.start(of: 2)), 4)
+        XCTAssertEqual(tv.visualColumn(of: start, lineStart: start + 5), 0)
+    }
+
     func testSwapCaseHandlesCharactersThatChangeLength() {
         let e = makeEditor("straße Ǆ")
         defer { e.close() }

@@ -1165,15 +1165,28 @@ final class EditorTextView: NSTextView {
         outdentLines(sender)
     }
 
+    /// Reads the line in blocks: the status bar asks on every caret move, and a minified file
+    /// can hold megabytes on one line.
     func visualColumn(of loc: Int, lineStart: Int) -> Int {
         var col = 0
-        var i = lineStart
         let tab = document.indentWidth
-        while i < loc {
-            if char(i) == 9 { col += tab - col % tab } else { col += 1 }
-            i += 1
+        let s = text
+        let end = min(loc, s.length)
+        var i = max(0, lineStart)
+        if i < end {
+            let chunk = min(end - i, 4096)
+            let buf = UnsafeMutablePointer<unichar>.allocate(capacity: chunk)
+            defer { buf.deallocate() }
+            while i < end {
+                let n = min(chunk, end - i)
+                s.getCharacters(buf, range: NSRange(location: i, length: n))
+                for k in 0..<n {
+                    if buf[k] == 9 { col += tab - col % tab } else { col += 1 }
+                }
+                i += n
+            }
         }
-        return col
+        return col + max(0, loc - i)
     }
 
     override func deleteBackward(_ sender: Any?) {

@@ -14,6 +14,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Files that change on disk reload faster.** A 14 MB log that another
   program appended to now reloads in about 30 ms instead of 190 ms, so
   following a growing log stays smooth.
+- **Moving through very long lines stays quick.** With the caret far along a
+  line of a minified file, each move used to recount the whole line for the
+  status bar's column, taking about a tenth of a second on a 2 MB line.
 
 ## [0.7.1] - 2026-11-24
 
