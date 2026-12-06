@@ -339,11 +339,51 @@ final class LargeFileBenchmarkTests: XCTestCase {
         XCTAssertEqual(searchRes.files, 500)
         XCTAssertEqual(searchRes.matches, 500)
 
+        // 7. Typing in a wrapped 10,000-paragraph file with the minimap showing, and scrolling it.
+        func median(_ samples: [Double]) -> Double { samples.sorted()[samples.count / 2] }
+        func typing(in editor: EditorView, keys: Int) -> Double {
+            median((0..<keys).map { _ in
+                let t = CACurrentMediaTime()
+                editor.textView.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+                return (CACurrentMediaTime() - t) * 1000
+            })
+        }
+        let paragraph = "The quick brown fox jumps over the lazy dog and keeps running through the long meadow until the sentence wraps around the editor at least once.\n\n"
+        let prose = EditorView(document: Document(text: String(repeating: paragraph, count: 10_000), name: "prose.md",
+                                                  language: LanguageRegistry.shared.language(forFileName: "prose.md")))
+        defer { prose.close() }
+        prose.setWordWrap(true)
+        prose.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        prose.layoutSubtreeIfNeeded()
+        prose.goTo(line: 9_000)
+        prose.layoutSubtreeIfNeeded()
+        XCTAssertTrue(prose.showMinimap)
+        let wrappedKeyMs = typing(in: prose, keys: 30)
+        let proseClip = prose.scrollView.contentView
+        let wrappedScrollMs = median((1...30).map { _ in
+            let t = CACurrentMediaTime()
+            proseClip.scroll(to: NSPoint(x: 0, y: proseClip.bounds.minY - 40))
+            prose.scrollView.reflectScrolledClipView(proseClip)
+            return (CACurrentMediaTime() - t) * 1000
+        })
+
+        // 8. Typing at the end of a single 2 MB line, as in a minified file.
+        let minified = EditorView(document: Document(text: String(repeating: "abcdefghij", count: 200_000), name: "app.min.js",
+                                                     language: LanguageRegistry.shared.plain))
+        defer { minified.close() }
+        minified.frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
+        minified.layoutSubtreeIfNeeded()
+        minified.goTo(line: 1, column: minified.document.length)
+        minified.layoutSubtreeIfNeeded()
+        let longLineKeyMs = typing(in: minified, keys: 10)
+
         print(String(format: "BENCHMARK disk_open_200k_lines bytes=%d open_ms=%.2f firstUnlaid=%d docLen=%d", bytesCount, openMs, firstUnlaid, doc.length))
         print(String(format: "BENCHMARK keystroke_top_200k_lines median_ms=%.2f p95_ms=%.2f", keyMedianMs, keyP95Ms))
         print(String(format: "BENCHMARK jump_eof_200k_lines eof_ms=%.2f", eofMs))
         print(String(format: "BENCHMARK tail_reload_200_lines_on_200k reload_ms=%.2f", tailReloadMs))
         print(String(format: "BENCHMARK patience_diff_100k_lines diff_ms=%.2f hunks=%d", diffMs, diff.hunks.count))
         print(String(format: "BENCHMARK workspace_search_500_files_20mb search_ms=%.2f matches=%d", searchMs, searchRes.matches))
+        print(String(format: "BENCHMARK wrapped_10k_paragraphs key_median_ms=%.2f scroll_step_median_ms=%.3f", wrappedKeyMs, wrappedScrollMs))
+        print(String(format: "BENCHMARK keystroke_end_of_2mb_line median_ms=%.2f", longLineKeyMs))
     }
 }
