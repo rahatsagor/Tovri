@@ -15,10 +15,6 @@ and versions follow [Semantic Versioning](https://semver.org/).
   file takes about a quarter of the time it did, scrolling no longer lays the
   text out again, and typing at the end of a 2 MB line (a minified file)
   takes about 9 ms a key instead of 370 ms.
-- **Word wrap is much faster with the minimap showing.** Typing in a wrapped
-  file takes about a quarter of the time it did, scrolling no longer lays the
-  text out again, and typing at the end of a 2 MB line (a minified file)
-  takes about 9 ms a key instead of 370 ms.
 - **Huge files open faster.** Preparing the editor for a 92 MB file takes a
   few milliseconds instead of about 40, so opening it takes roughly half as
   long. Switching to a large file in another tab for the first time gains
