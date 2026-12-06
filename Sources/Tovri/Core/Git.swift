@@ -1577,7 +1577,7 @@ final class GitRepository {
     /// A unified diff with `context` lines around each change, or "" when the texts match.
     static func unifiedDiff(old: String, new: String, path: String, context: Int = 3) -> String {
         func splitLines(_ s: String) -> [UnifiedLine] {
-            var parts = s.split(separator: "\n", omittingEmptySubsequences: false)
+            var parts = lines(of: s)
             let trailingNewline = parts.last == ""
             if trailingNewline { parts.removeLast() }
             return parts.enumerated().map { idx, text in
@@ -1641,9 +1641,40 @@ final class GitRepository {
     static func diff(oldText: String, newText: String) -> LineDiff {
         let oldLines: [Substring] = oldText.isEmpty && !newText.isEmpty && !newText.hasSuffix("\n")
             ? []
-            : oldText.split(separator: "\n", omittingEmptySubsequences: false)
-        let newLines = newText.split(separator: "\n", omittingEmptySubsequences: false)
-        return diff(old: oldLines, new: newLines)
+            : lines(of: oldText)
+        return diff(old: oldLines, new: lines(of: newText))
+    }
+
+    /// `text` cut at every line feed, the way the editor counts lines. The line feeds are found in
+    /// the UTF-8 bytes of a native copy: walking the text a Character at a time took most of a
+    /// diff, and far longer for a buffer bridged from the text storage.
+    static func lines(of text: String) -> [Substring] {
+        var text = text
+        var breaks: [Int] = []
+        text.withUTF8 { bytes in
+            guard let base = bytes.baseAddress else { return }
+            let raw = UnsafeRawPointer(base)
+            breaks.reserveCapacity(bytes.count / 40)
+            var pos = 0
+            while pos < bytes.count, let hit = memchr(raw + pos, 10, bytes.count - pos) {
+                let offset = UnsafeRawPointer(hit) - raw
+                breaks.append(offset)
+                pos = offset + 1
+            }
+        }
+        let utf8 = text.utf8
+        var out: [Substring] = []
+        out.reserveCapacity(breaks.count + 1)
+        var start = utf8.startIndex
+        var startOffset = 0
+        for lineFeed in breaks {
+            let end = utf8.index(start, offsetBy: lineFeed - startOffset)
+            out.append(text[start..<end])
+            start = utf8.index(after: end)
+            startOffset = lineFeed + 1
+        }
+        out.append(text[start..<utf8.endIndex])
+        return out
     }
 
     private static func diffElements<T: Hashable>(old: [T], new: [T], makeString: (T) -> String) -> LineDiff {

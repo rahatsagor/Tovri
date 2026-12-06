@@ -26,6 +26,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Typing is lighter.** After each key Tovri colors only the lines that
   changed instead of everything on screen, which cuts the work for a keystroke
   in a source file by about 40%.
+- **Change markers cost less.** Comparing a file with its last commit, which
+  Tovri does after you pause typing, takes about a sixth of the time.
 - **Projects are indexed faster.** Listing a folder's files for Goto Anything
   and Find in Files takes about a fifth of the time, which matters most in
   large projects where files change often.

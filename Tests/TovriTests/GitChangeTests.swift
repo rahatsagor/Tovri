@@ -28,6 +28,32 @@ final class GitChangeTests: XCTestCase {
         return ns.replacingCharacters(in: edit.range, with: edit.text)
     }
 
+    func testLinesAreCutAtEveryLineFeedWhateverHoldsTheText() {
+        let texts = ["", "\n", "one", "one\n", "\n\nthree\n", "a\nbb\n\nccc", "tab\there\nnaïve café\n日本語\nemoji 😀👍🏽\ne\u{301} decomposed\n",
+                     String(repeating: "let value = 1\n", count: 3_000) + "last"]
+        for text in texts {
+            let expected = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            XCTAssertEqual(GitRepository.lines(of: text).map(String.init), expected, text.prefix(20).debugDescription)
+            // What a diff is given for the buffer: a copy of the text storage's string.
+            let bridged = NSTextStorage(string: text).mutableString.copy() as! NSString
+            XCTAssertEqual(GitRepository.lines(of: bridged as String).map(String.init), expected, text.prefix(20).debugDescription)
+        }
+        // The line index counts a line at every line feed, also after a carriage return, where a
+        // Character-based split sees one "\r\n" and no line feed at all.
+        XCTAssertEqual(GitRepository.lines(of: "a\r\nb\r\n").map(String.init), ["a\r", "b\r", ""])
+        let index = LineIndex()
+        index.rebuild(from: "a\r\nb\r\n" as NSString)
+        XCTAssertEqual(index.count, 3)
+
+        for (old, new) in pairs {
+            let bridged = NSTextStorage(string: new).mutableString.copy() as! NSString
+            let fromBuffer = GitRepository.diff(oldText: old, newText: bridged as String)
+            let direct = GitRepository.diff(old: lines(old), new: lines(new))
+            if !(old.isEmpty && !new.hasSuffix("\n")) { XCTAssertEqual(fromBuffer.hunks, direct.hunks, "\(old.debugDescription) -> \(new.debugDescription)") }
+            XCTAssertEqual(GitRepository.unifiedDiff(old: old, new: bridged as String, path: "f"), GitRepository.unifiedDiff(old: old, new: new, path: "f"))
+        }
+    }
+
     func testRevertingEachHunkRemovesExactlyThatChange() {
         for (old, new) in pairs {
             let hunks = GitRepository.diff(old: lines(old), new: lines(new)).hunks
