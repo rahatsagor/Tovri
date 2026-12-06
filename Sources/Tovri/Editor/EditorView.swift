@@ -1116,13 +1116,25 @@ final class EditorScrollView: OverlayScrollView {
     var textViewportWidth: CGFloat { contentView.frame.width }
 
     override func tile() {
-        super.tile()
         let w = accessory == nil ? 0 : accessoryWidth
         accessory?.isHidden = w == 0
-        guard w > 0 else { return }
-        var clip = contentView.frame
+        guard w > 0 else { super.tile(); return }
+        // super stretches the clip view across the minimap before it is narrowed again here. A
+        // wrapped text view follows its clip view's width, so seeing both steps would discard and
+        // redo its layout on every call; it is resized once, from the old size to the final one.
+        let clipView = contentView
+        let before = clipView.frame.size
+        let resizes = clipView.autoresizesSubviews
+        let posts = clipView.postsFrameChangedNotifications
+        clipView.autoresizesSubviews = false
+        clipView.postsFrameChangedNotifications = false
+        super.tile()
+        var clip = clipView.frame
         clip.size.width = max(0, bounds.width - w - clip.minX)
-        contentView.frame = clip
+        clipView.frame = clip
+        clipView.autoresizesSubviews = resizes
+        if resizes && clip.size != before { clipView.resizeSubviews(withOldSize: before) }
+        clipView.postsFrameChangedNotifications = posts
         accessory?.frame = NSRect(x: bounds.width - w, y: 0, width: w, height: bounds.height)
         if let h = horizontalScroller, !h.isHidden {
             var f = h.frame

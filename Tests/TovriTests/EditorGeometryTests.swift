@@ -92,6 +92,59 @@ final class EditorGeometryTests: XCTestCase {
         }
     }
 
+    func testTilingAroundTheMinimapKeepsAWrappedDocumentsLayout() {
+        let paragraph = "A paragraph long enough to wrap around the editor a few times once the text has to make room for the minimap beside it.\n\n"
+        withEditor(String(repeating: paragraph, count: 400)) { editor in
+            editor.setWordWrap(true)
+            editor.needsLayout = true
+            editor.layoutSubtreeIfNeeded()
+            XCTAssertTrue(editor.showMinimap)
+            let lm = editor.layoutManager
+            let clip = editor.scrollView.contentView
+            let inset = editor.textView.textContainerInset.width * 2
+            func assertTextFillsTheViewport(line: UInt = #line) {
+                XCTAssertEqual(clip.frame.maxX, editor.minimap.frame.minX, accuracy: 0.5, line: line)
+                XCTAssertEqual(editor.textView.frame.width, clip.frame.width, accuracy: 0.5, line: line)
+                XCTAssertEqual(editor.textContainer.size.width, clip.frame.width - inset, accuracy: 0.5, line: line)
+            }
+            assertTextFillsTheViewport()
+
+            // Typing and scrolling tile the scroll view constantly; that must not throw away the layout.
+            lm.ensureLayout(for: editor.textContainer)
+            XCTAssertEqual(lm.firstUnlaidCharacterIndex(), editor.document.length)
+            let width = editor.textContainer.size.width
+            var widths: [CGFloat] = []
+            let observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: editor.textView, queue: nil) { _ in
+                widths.append(editor.textView.frame.width)
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            editor.textView.postsFrameChangedNotifications = true
+            editor.scrollView.tile()
+            editor.scrollView.reflectScrolledClipView(clip)
+            XCTAssertEqual(lm.firstUnlaidCharacterIndex(), editor.document.length, "tiling laid the text out again")
+            XCTAssertEqual(editor.textContainer.size.width, width)
+            XCTAssertTrue(widths.allSatisfy { abs($0 - clip.frame.width) < 0.5 }, "the text was briefly as wide as the minimap's space: \(widths)")
+            assertTextFillsTheViewport()
+
+            // A real change of width still reaches the text, once.
+            editor.frame.size.width = 700
+            editor.needsLayout = true
+            editor.layoutSubtreeIfNeeded()
+            XCTAssertLessThan(editor.textContainer.size.width, width)
+            assertTextFillsTheViewport()
+
+            // Without the minimap the text takes its space.
+            editor.frame.size.width = 480
+            editor.needsLayout = true
+            editor.layoutSubtreeIfNeeded()
+            XCTAssertFalse(editor.showMinimap)
+            XCTAssertTrue(editor.minimap.isHidden)
+            XCTAssertEqual(clip.frame.maxX, editor.scrollView.bounds.width, accuracy: 0.5)
+            XCTAssertEqual(editor.textView.frame.width, clip.frame.width, accuracy: 0.5)
+            XCTAssertEqual(editor.textContainer.size.width, clip.frame.width - inset, accuracy: 0.5)
+        }
+    }
+
     func testFoldingAFileDownToOneBlockRemovesExtraScrollSpace() {
         withEditor("block {\n" + String(repeating: "    line\n", count: 200) + "}\n") { editor in
             editor.fold(line: 0)

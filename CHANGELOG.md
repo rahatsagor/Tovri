@@ -11,6 +11,14 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Word wrap is much faster with the minimap showing.** Typing in a wrapped
+  file takes about a quarter of the time it did, scrolling no longer lays the
+  text out again, and typing at the end of a 2 MB line (a minified file)
+  takes about 9 ms a key instead of 370 ms.
+- **Word wrap is much faster with the minimap showing.** Typing in a wrapped
+  file takes about a quarter of the time it did, scrolling no longer lays the
+  text out again, and typing at the end of a 2 MB line (a minified file)
+  takes about 9 ms a key instead of 370 ms.
 - **Files that change on disk reload faster.** A 14 MB log that another
   program appended to now reloads in about 30 ms instead of 190 ms, so
   following a growing log stays smooth.
