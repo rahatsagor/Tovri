@@ -61,6 +61,16 @@ final class TovriLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return nil
     }
 
+    /// Whether a fold starts at `location`, the newline that ends a visible line.
+    func hasFold(startingAt location: Int) -> Bool {
+        var lo = 0, hi = folds.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if folds[mid].location < location { lo = mid + 1 } else { hi = mid }
+        }
+        return lo < folds.count && folds[lo].location == location
+    }
+
     private func firstFold(endingAfter index: Int) -> NSRange? {
         var lo = 0, hi = folds.count
         while lo < hi {

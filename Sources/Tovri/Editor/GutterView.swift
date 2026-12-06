@@ -6,6 +6,9 @@ final class GutterView: NSView {
     private var numberAttrs: [NSAttributedString.Key: Any] = [:]
     private var activeAttrs: [NSAttributedString.Key: Any] = [:]
     private var digitWidth: CGFloat = 7
+    private var activeDigitWidth: CGFloat = 7
+    /// The fold arrows, by whether the block is folded; drawn for every foldable line while the pointer is over the gutter.
+    private var chevrons: [Bool: NSImage] = [:]
     var showsNumbers = true
     private var hovering = false
     private static let foldColumn: CGFloat = 16
@@ -29,10 +32,12 @@ final class GutterView: NSView {
         let theme = ThemeManager.shared.active
         let base = tv.document.font
         let font = NSFont.monospacedDigitSystemFont(ofSize: max(9, base.pointSize - 1), weight: .regular)
+        let activeFont = NSFont.monospacedDigitSystemFont(ofSize: max(9, base.pointSize - 1), weight: .medium)
         numberAttrs = [.font: font, .foregroundColor: theme.gutterForeground]
-        activeAttrs = [.font: NSFont.monospacedDigitSystemFont(ofSize: max(9, base.pointSize - 1), weight: .medium),
-                       .foregroundColor: theme.gutterActiveForeground]
+        activeAttrs = [.font: activeFont, .foregroundColor: theme.gutterActiveForeground]
         digitWidth = ("8" as NSString).size(withAttributes: [.font: font]).width
+        activeDigitWidth = ("8" as NSString).size(withAttributes: [.font: activeFont]).width
+        chevrons.removeAll()
         needsDisplay = true
     }
 
@@ -180,10 +185,11 @@ final class GutterView: NSView {
                 let s = String(line + 1) as NSString
                 let attrs = isActive ? activeAttrs : numberAttrs
                 let font = attrs[.font] as! NSFont
-                let w = s.size(withAttributes: attrs).width
+                // Every digit of these fonts is as wide as the next, so the number needn't be measured.
+                let w = CGFloat(s.length) * (isActive ? activeDigitWidth : digitWidth)
                 s.draw(at: NSPoint(x: right - w, y: y + baselineShift - font.ascender), withAttributes: attrs)
                 let lineEnd = NSMaxRange(lines.range(of: line, textLength: length))
-                let folded = !folds.isEmpty && folds.contains { $0.location == lineEnd }
+                let folded = !folds.isEmpty && tlm.hasFold(startingAt: lineEnd)
                 if folded || (hovering && editor?.isFoldable(line: line) == true) {
                     drawChevron(folded: folded, y: y, height: frag.height, color: folded ? theme2.accent : chevronColor)
                 }
@@ -227,8 +233,9 @@ final class GutterView: NSView {
 
     private func drawChevron(folded: Bool, y: CGFloat, height: CGFloat, color: NSColor) {
         let name = folded ? "chevron.right" : "chevron.down"
-        guard let img = NSImage(systemSymbolName: name, accessibilityDescription: folded ? "Unfold" : "Fold")?
+        guard let img = chevrons[folded] ?? NSImage(systemSymbolName: name, accessibilityDescription: folded ? "Unfold" : "Fold")?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold).applying(.init(paletteColors: [color]))) else { return }
+        chevrons[folded] = img
         let s = img.size
         let x = bounds.width - GutterView.foldColumn + (GutterView.foldColumn - s.width) / 2 - 2
         img.draw(in: NSRect(x: x, y: y + (height - s.height) / 2, width: s.width, height: s.height))

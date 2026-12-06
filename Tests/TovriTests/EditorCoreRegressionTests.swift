@@ -280,6 +280,28 @@ final class EditorCoreRegressionTests: XCTestCase {
         let start = Date()
         e.layoutManager.ensureLayout(for: e.textContainer)
         XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        // The gutter asks for every line it draws whether a fold starts at the line's end.
+        let starts = Set(e.folds.map(\.location))
+        for line in 0..<e.document.lines.count {
+            let end = NSMaxRange(e.document.lines.range(of: line, textLength: e.document.length))
+            XCTAssertEqual(e.layoutManager.hasFold(startingAt: end), starts.contains(end), "line \(line)")
+        }
+        e.unfoldAll()
+        XCTAssertFalse(e.layoutManager.hasFold(startingAt: starts.min() ?? 0))
+    }
+
+    func testLineNumbersAreAsWideAsTheirDigits() {
+        // The gutter right-aligns each number from its digit count instead of measuring it.
+        for size in [9.0, 11, 12, 13, 14.5, 18, 24] as [CGFloat] {
+            for weight in [NSFont.Weight.regular, .medium] {
+                let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)]
+                let digit = ("8" as NSString).size(withAttributes: attrs).width
+                for number in ["1", "7", "10", "11", "147", "1000", "2047", "99999", "1234567", "20000000"] {
+                    XCTAssertEqual((number as NSString).size(withAttributes: attrs).width, CGFloat(number.count) * digit, accuracy: 0.01,
+                                   "\(number) at \(size) pt")
+                }
+            }
+        }
     }
 
     func testReopeningADiscardedDocumentReadsTheFile() throws {
