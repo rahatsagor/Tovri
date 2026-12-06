@@ -29,6 +29,36 @@ final class EditorCoreRegressionTests: XCTestCase {
         return d
     }
 
+    func testANewEditorShowsAndEditsItsDocument() {
+        // The document's text is attached after the views are built, so check nothing was left unconnected.
+        let e = makeEditor("first line\nsecond line\n", lang: LanguageRegistry.shared.language(id: "swift"))
+        defer { e.close() }
+        let doc = e.document
+        XCTAssertTrue(e.textView.textStorage === doc.textStorage)
+        XCTAssertTrue(e.layoutManager.textStorage === doc.textStorage)
+        XCTAssertTrue(e.textView.layoutManager === e.layoutManager)
+        XCTAssertEqual(e.textView.string, "first line\nsecond line\n")
+        XCTAssertEqual(e.textView.selectedRange(), NSRange(location: 0, length: 0))
+        XCTAssertFalse(e.textView.isRichText)
+        XCTAssertEqual(e.textView.typingAttributes[.font] as? NSFont, doc.font)
+        XCTAssertGreaterThan(e.layoutManager.numberOfGlyphs, 0)
+        XCTAssertGreaterThan(e.textView.caretRect(at: doc.lines.start(of: 1)).minY, e.textView.caretRect(at: 0).minY)
+
+        e.textView.insertText("let x = 1\n", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(doc.string as String, "let x = 1\nfirst line\nsecond line\n")
+        XCTAssertEqual(doc.lines.count, 4)
+        XCTAssertEqual(e.textView.selectedRange(), NSRange(location: 10, length: 0))
+        XCTAssertNotNil(e.layoutManager.temporaryAttribute(.foregroundColor, atCharacterIndex: 0, effectiveRange: nil), "let is colored")
+        doc.undoManager.undo()
+        XCTAssertEqual(doc.string as String, "first line\nsecond line\n")
+
+        // A second view of the same document follows the first.
+        let other = EditorView(document: doc)
+        defer { other.close() }
+        e.textView.insertText("shared ", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(other.textView.string, "shared first line\nsecond line\n")
+    }
+
     func testCaretColumnExpandsTabsOnLinesOfAnyLength() {
         // 4-wide tabs: a tab moves to the next multiple of 4. The line is read 4,096 units at a time.
         let long = String(repeating: "ab\tc", count: 3_000) + "\té😀\tend"

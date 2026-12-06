@@ -43,11 +43,13 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
         textContainer = NSTextContainer(size: NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
         textContainer.lineFragmentPadding = 6
         layoutManager.addTextContainer(textContainer)
-        document.textStorage.addLayoutManager(layoutManager)
         textView = EditorTextView(document: document, frame: NSRect(x: 0, y: 0, width: 800, height: 600), textContainer: textContainer)
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
 
         scrollView.documentView = textView
+        // The text arrives once the views are set up. Each step above asks the layout manager where
+        // its text is, and with a document attached every answer costs a pass over its whole length.
+        document.textStorage.addLayoutManager(layoutManager)
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.borderType = .noBorder
