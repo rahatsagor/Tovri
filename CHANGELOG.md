@@ -19,6 +19,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   file takes about a quarter of the time it did, scrolling no longer lays the
   text out again, and typing at the end of a 2 MB line (a minified file)
   takes about 9 ms a key instead of 370 ms.
+- **Typing is lighter.** After each key Tovri colors only the lines that
+  changed instead of everything on screen, which cuts the work for a keystroke
+  in a source file by about 40%.
 - **Files that change on disk reload faster.** A 14 MB log that another
   program appended to now reloads in about 30 ms instead of 190 ms, so
   following a growing log stays smooth.

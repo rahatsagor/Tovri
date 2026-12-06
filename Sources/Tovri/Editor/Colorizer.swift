@@ -3,7 +3,10 @@ import AppKit
 /// Applies syntax colors to one layout manager using temporary attributes. Temporary
 /// attributes never touch the text storage, so coloring causes no relayout and no undo noise,
 /// and each view of a shared document can be colored independently.
-final class Colorizer {
+///
+/// The layout manager moves the attributes along with the text, so after an edit only the edited
+/// lines, and the lines below them that now start in another lexer state, are colored again.
+final class Colorizer: SyntaxEngineObserver {
     private unowned let document: Document
     private weak var layoutManager: NSLayoutManager?
     private var colored = IndexSet()
@@ -17,8 +20,21 @@ final class Colorizer {
     init(document: Document, layoutManager: NSLayoutManager) {
         self.document = document
         self.layoutManager = layoutManager
+        document.syntax.addObserver(self)
         updateTheme()
     }
+
+    func syntaxLinesChanged(firstLine a: Int, removed r: Int, inserted k: Int) {
+        guard !colored.isEmpty else { return }
+        colored.remove(integersIn: a...(a + r))
+        if k != r { colored.shift(startingAt: a + r + 1, by: k - r) }
+    }
+
+    func syntaxStatesChanged(in lines: Range<Int>) {
+        if !colored.isEmpty { colored.remove(integersIn: lines) }
+    }
+
+    func syntaxDidReset() { colored.removeAll() }
 
     func updateTheme() {
         colors = ThemeManager.shared.active.tokenColors

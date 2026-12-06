@@ -30,6 +30,17 @@ final class LineBuffer {
     }
 }
 
+/// Keeps something per line that depends on the lexer's states, such as the colors applied to a
+/// view, and is told which lines it has to redo.
+protocol SyntaxEngineObserver: AnyObject {
+    /// An edit replaced lines `firstLine...firstLine + removed` with `firstLine...firstLine + inserted`.
+    func syntaxLinesChanged(firstLine: Int, removed: Int, inserted: Int)
+    /// The states these lines start in were worked out again and aren't known to be what they were.
+    func syntaxStatesChanged(in lines: Range<Int>)
+    /// Every state was dropped, for a new language or new text.
+    func syntaxDidReset()
+}
+
 /// Holds lexer states at the start of every line and keeps them up to date lazily.
 ///
 /// `states[0..<validUpTo]` are correct for the current text. `states[validUpTo..<knownUpTo]` are
@@ -48,8 +59,17 @@ final class SyntaxEngine {
     private(set) var validUpTo = 1
     private var knownUpTo = 1
     private let buffer = LineBuffer()
+    private let observers = NSHashTable<AnyObject>.weakObjects()
 
     var isPlain: Bool { language.style == .plain }
+
+    func addObserver(_ observer: SyntaxEngineObserver) { observers.add(observer) }
+    func removeObserver(_ observer: SyntaxEngineObserver) { observers.remove(observer) }
+
+    private func notify(_ body: (SyntaxEngineObserver) -> Void) {
+        guard observers.count > 0 else { return }
+        for case let observer as SyntaxEngineObserver in observers.allObjects { body(observer) }
+    }
 
     init(language: Language, lineCount: Int) {
         self.language = language
@@ -65,6 +85,7 @@ final class SyntaxEngine {
         states[0] = 0
         validUpTo = 1
         knownUpTo = 1
+        notify { $0.syntaxDidReset() }
     }
 
     func linesChanged(firstLine a: Int, removed r: Int, inserted k: Int) {
@@ -83,6 +104,7 @@ final class SyntaxEngine {
         }
         validUpTo = min(max(validUpTo, 1), states.count)
         knownUpTo = min(max(knownUpTo, validUpTo), states.count)
+        notify { $0.syntaxLinesChanged(firstLine: a, removed: r, inserted: k) }
     }
 
     /// Makes `states[0...line]` valid.
@@ -93,6 +115,8 @@ final class SyntaxEngine {
         let length = text.length
         let from = validUpTo
         defer { if Perf.enabled && target - from > 1000 { Perf.log("[perf] states \(from)->\(validUpTo)") } }
+        // Lines whose state is new or different, reported to observers a run at a time.
+        var changed = from..<from
         while validUpTo <= target {
             let prev = validUpTo - 1
             let range = lines.range(of: prev, textLength: length)
@@ -103,11 +127,15 @@ final class SyntaxEngine {
             states[next] = s
             if next < knownUpTo && old == s && old != SyntaxEngine.unknown {
                 validUpTo = knownUpTo
+                if !changed.isEmpty { notify { $0.syntaxStatesChanged(in: changed) } }
+                changed = validUpTo..<validUpTo
             } else {
                 validUpTo = next + 1
+                changed = changed.lowerBound..<validUpTo
             }
             if knownUpTo < validUpTo { knownUpTo = validUpTo }
         }
+        if !changed.isEmpty { notify { $0.syntaxStatesChanged(in: changed) } }
     }
 
     /// Advances valid states toward `line`, stopping after `budget` seconds. Returns true when done.

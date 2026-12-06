@@ -470,7 +470,6 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
             if comparisonBase != nil { scheduleBaseDiff() }
         }
         schedulePreviewUpdate()
-        colorizer.invalidateAll()
         scheduleRecolor()
         checkGutterWidth()
         gutter.needsDisplay = true

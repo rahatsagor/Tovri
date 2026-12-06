@@ -93,7 +93,9 @@ Sources/Tovri
 - **Syntax engine:** the lexer state at the start of every line is cached.
   After an edit, re-lexing starts at the edited line and stops when the new
   state matches the old one, so the rest of the file stays valid. Lines are
-  lexed on demand for the visible region only.
+  lexed on demand for the visible region only. The colors already on screen
+  move with the text, so each view colors again only the edited lines and the
+  lines whose state changed.
 - **Documents:** files are read in one pass (never memory-mapped, so a file
   another program truncates can't crash the app) and decoded once. A gap-buffer
   line-start index (`LineIndex`) is updated incrementally on every edit, which
