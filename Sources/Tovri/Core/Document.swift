@@ -346,15 +346,13 @@ final class Document: NSObject, NSTextStorageDelegate {
         let oldLen = oldNS.length
         let newLen = newNS.length
         let limit = min(oldLen, newLen)
-        var p = 0
-        while p < limit && oldNS.character(at: p) == newNS.character(at: p) { p += 1 }
+        var p = Document.commonPrefixLength(oldNS, newNS)
         if p == oldLen && p == newLen {
             allEditors.forEach { ($0 as? EditorView)?.colorizeVisible() }
             return
         }
         if p > 0 && p < oldLen && UTF16.isTrailSurrogate(oldNS.character(at: p)) { p -= 1 }
-        var s = 0
-        while s < limit - p && oldNS.character(at: oldLen - 1 - s) == newNS.character(at: newLen - 1 - s) { s += 1 }
+        var s = Document.commonSuffixLength(oldNS, newNS, limit: limit - p)
         if s > 0 && oldLen - s < oldLen && UTF16.isTrailSurrogate(oldNS.character(at: oldLen - s)) { s -= 1 }
         let removedLen = oldLen - p - s
         let insertedLen = newLen - p - s
@@ -388,6 +386,55 @@ final class Document: NSObject, NSTextStorageDelegate {
                 ev.minimap.needsDisplay = true
             }
         }
+    }
+
+    /// UTF-16 units two strings share at their start, compared a block at a time: a file that
+    /// grew at its end is the same for megabytes.
+    static func commonPrefixLength(_ a: NSString, _ b: NSString) -> Int {
+        let limit = min(a.length, b.length)
+        let chunk = min(limit, 1 << 16)
+        guard chunk > 0 else { return 0 }
+        let x = UnsafeMutablePointer<unichar>.allocate(capacity: chunk)
+        let y = UnsafeMutablePointer<unichar>.allocate(capacity: chunk)
+        defer { x.deallocate(); y.deallocate() }
+        var pos = 0
+        while pos < limit {
+            let n = min(chunk, limit - pos)
+            let range = NSRange(location: pos, length: n)
+            a.getCharacters(x, range: range)
+            b.getCharacters(y, range: range)
+            if memcmp(x, y, n * MemoryLayout<unichar>.size) != 0 {
+                var i = 0
+                while x[i] == y[i] { i += 1 }
+                return pos + i
+            }
+            pos += n
+        }
+        return limit
+    }
+
+    /// UTF-16 units two strings share at their end, looking at no more than the last `limit`.
+    static func commonSuffixLength(_ a: NSString, _ b: NSString, limit: Int) -> Int {
+        let limit = min(limit, a.length, b.length)
+        let chunk = min(limit, 1 << 16)
+        guard chunk > 0 else { return 0 }
+        let x = UnsafeMutablePointer<unichar>.allocate(capacity: chunk)
+        let y = UnsafeMutablePointer<unichar>.allocate(capacity: chunk)
+        defer { x.deallocate(); y.deallocate() }
+        let aLen = a.length, bLen = b.length
+        var done = 0
+        while done < limit {
+            let n = min(chunk, limit - done)
+            a.getCharacters(x, range: NSRange(location: aLen - done - n, length: n))
+            b.getCharacters(y, range: NSRange(location: bLen - done - n, length: n))
+            if memcmp(x, y, n * MemoryLayout<unichar>.size) != 0 {
+                var i = n - 1
+                while x[i] == y[i] { i -= 1 }
+                return done + n - 1 - i
+            }
+            done += n
+        }
+        return limit
     }
 
     /// Replaces the content programmatically (reload, find results). Clears undo history.

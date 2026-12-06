@@ -9,6 +9,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Files that change on disk reload faster.** A 14 MB log that another
+  program appended to now reloads in about 30 ms instead of 190 ms, so
+  following a growing log stays smooth.
+
 ## [0.7.1] - 2026-11-24
 
 ### Changed

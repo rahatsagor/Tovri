@@ -33,6 +33,64 @@ final class LargeFileTests: XCTestCase {
         }
     }
 
+    func testSharedPrefixAndSuffixMatchACharacterByCharacterScan() {
+        func slowPrefix(_ a: NSString, _ b: NSString) -> Int {
+            var p = 0
+            while p < min(a.length, b.length) && a.character(at: p) == b.character(at: p) { p += 1 }
+            return p
+        }
+        func slowSuffix(_ a: NSString, _ b: NSString, limit: Int) -> Int {
+            var s = 0
+            while s < min(limit, a.length, b.length) && a.character(at: a.length - 1 - s) == b.character(at: b.length - 1 - s) { s += 1 }
+            return s
+        }
+        // Blocks are 65,536 units long, so the differences sit before, on and after a block's edge.
+        let base = String(repeating: "0123456789abcdef", count: 9_000)
+        var cases: [(String, String)] = [("", ""), ("", "a"), ("same", "same"), ("abc", "abd"), ("xbc", "abc"), ("ab", "abab"), (base, base)]
+        for at in [0, 1, 65_535, 65_536, 65_537, 131_071, 131_072, 143_999] {
+            var changed = Array(base.utf16)
+            changed[at] = 0x7A
+            cases.append((base, String(utf16CodeUnits: changed, count: changed.count)))
+            cases.append((base, String(base.prefix(at)) + "é😀" + String(base.dropFirst(at))))
+            cases.append((String(base.dropFirst(at)), base))
+        }
+        cases.append((base, base + "appended\n"))
+        for (a, b) in cases {
+            for (x, y) in [(a as NSString, b as NSString), (b as NSString, a as NSString)] {
+                XCTAssertEqual(Document.commonPrefixLength(x, y), slowPrefix(x, y))
+                for limit in [0, 1, 70_000, Int.max] {
+                    XCTAssertEqual(Document.commonSuffixLength(x, y, limit: limit), slowSuffix(x, y, limit: limit), "limit \(limit)")
+                }
+            }
+        }
+    }
+
+    func testReloadingAChangedLargeFileKeepsEverythingAroundTheChange() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tovri-reload-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("app.log")
+        let lines = (0..<12_000).map { "14:00:\($0 % 60) INFO request \($0) handled 😀" }
+        var text = lines.joined(separator: "\n") + "\n"
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let doc = try Document(contentsOf: url)
+        let editor = EditorView(document: doc)
+        defer { editor.close() }
+        // An emoji replaced by another shares its first UTF-16 unit, so the difference starts mid-character.
+        var edited = lines
+        edited[7_000] = "14:00:00 WARN request 7000 handled 😁"
+        for next in [text + "tail one\ntail two\n", edited.joined(separator: "\n") + "\n", String(text.dropLast(40_000)), text] {
+            text = next
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            try doc.reload()
+            XCTAssertTrue(doc.string.isEqual(to: text))
+            let fresh = LineIndex()
+            fresh.rebuild(from: doc.string)
+            XCTAssertEqual(doc.lines.starts, fresh.starts)
+            XCTAssertFalse(doc.isDirty)
+        }
+    }
+
     private func withLargeEditor(_ text: String, _ body: (EditorView) throws -> Void) rethrows {
         _ = NSApplication.shared
         let doc = Document(text: text, name: "Large.d.ts", language: LanguageRegistry.shared.plain)
