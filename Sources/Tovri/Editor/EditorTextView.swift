@@ -449,6 +449,7 @@ final class EditorTextView: NSTextView {
 
         var nextCache: (line: Int, cols: Int)? = nil
         let tlm = tovriLayoutManager
+        var guides: [CGRect] = []
         for line in first...last {
             if !tlm.folds.isEmpty, tlm.fold(hiding: lines.start(of: line)) != nil { continue }
             var cols: Int
@@ -472,9 +473,11 @@ final class EditorTextView: NSTextView {
             let lr = lineRect(forCharacter: lines.start(of: line))
             guard lr.intersects(rect) else { continue }
             for k in 0..<levels {
-                NSRect(x: floor(x0 + CGFloat(k) * step), y: lr.minY, width: 1, height: lr.height).fill()
+                guides.append(CGRect(x: floor(x0 + CGFloat(k) * step), y: lr.minY, width: 1, height: lr.height))
             }
         }
+        // One call for the whole screen instead of one per guide per line.
+        if !guides.isEmpty { NSGraphicsContext.current?.cgContext.fill(guides) }
     }
 
     override func updateInsertionPointStateAndRestartTimer(_ restartFlag: Bool) {
