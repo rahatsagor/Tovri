@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Tovri
 
@@ -139,6 +140,60 @@ final class DocumentTests: XCTestCase {
         }
         XCTAssertEqual(try Data(contentsOf: url), Data("original\n".utf8))
         XCTAssertEqual(doc.string as String, text)
+        XCTAssertTrue(doc.isDirty)
+    }
+
+    func testContentHashFollowsTheTextWhereverItIsStored() {
+        // 16 UTF-16 units fill the hash's four lanes once, and it reads 65,536 units at a time.
+        let base = String(repeating: "0123456789abcdef", count: 4_100) + "tail of 13 un"
+        let units = Array(base.utf16)
+        let hash = Document.contentHash(base as NSString)
+        XCTAssertEqual(Document.contentHash(NSMutableString(string: base)), hash)
+        let doc = Document(text: base, name: "hash", language: LanguageRegistry.shared.plain)
+        XCTAssertEqual(Document.contentHash(doc.string), hash, "the text storage's string hashes like any other")
+
+        var seen: Set<UInt64> = [hash]
+        func assertNew(_ changed: [UInt16], _ what: String, line: UInt = #line) {
+            let h = Document.contentHash(String(utf16CodeUnits: changed, count: changed.count) as NSString)
+            XCTAssertTrue(seen.insert(h).inserted, what, line: line)
+        }
+        for at in [0, 3, 4, 7, 8, 12, 15, 16, 65_531, 65_535, 65_536, 65_540, 65_548, units.count - 14, units.count - 5, units.count - 1] {
+            var changed = units
+            changed[at] ^= 1
+            assertNew(changed, "a change at \(at)")
+        }
+        // The same words in other places: within a lane, across lanes and across the end of a block.
+        for (a, b) in [(0, 16), (0, 4), (4, 12), (65_532, 65_536), (32, 65_552)] {
+            var changed = units
+            changed.replaceSubrange(a..<a + 4, with: Array("WXYZ".utf16))
+            changed.replaceSubrange(b..<b + 4, with: Array("wxyz".utf16))
+            assertNew(changed, "WXYZ at \(a), wxyz at \(b)")
+            changed.replaceSubrange(a..<a + 4, with: Array("wxyz".utf16))
+            changed.replaceSubrange(b..<b + 4, with: Array("WXYZ".utf16))
+            assertNew(changed, "wxyz at \(a), WXYZ at \(b)")
+        }
+        assertNew(Array(units.dropLast()), "one unit shorter")
+        assertNew(units + [0], "a trailing NUL")
+        assertNew([], "empty")
+        assertNew([0], "one NUL")
+        assertNew([0, 0], "two NULs")
+    }
+
+    func testUndoingBackToTheSavedTextClearsTheUnsavedMark() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("saved.txt")
+        try String(repeating: "one line of the saved file\n", count: 3_000).write(to: url, atomically: true, encoding: .utf8)
+        let doc = try Document(contentsOf: url)
+        let editor = EditorView(document: doc)
+        defer { editor.close() }
+        editor.textView.insertText("edit", replacementRange: NSRange(location: 40_000, length: 0))
+        XCTAssertTrue(doc.isDirty)
+        doc.undoManager.undo()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(doc.isDirty)
+        doc.undoManager.redo()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         XCTAssertTrue(doc.isDirty)
     }
 

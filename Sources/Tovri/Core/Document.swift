@@ -780,26 +780,50 @@ final class Document: NSObject, NSTextStorageDelegate {
         SessionStore.shared.setNeedsSave()
     }
 
-    /// Fast 64-bit hash of the UTF-16 contents, processed in chunks.
+    /// Fast 64-bit hash of the UTF-16 contents, processed in chunks. Four lanes each take every
+    /// fourth 64-bit word, so their multiplies overlap instead of each waiting for the last.
     static func contentHash(_ s: NSString) -> UInt64 {
         let n = s.length
+        // A multiple of 16 units, so a word lands in the same lane wherever a chunk ends.
         let chunk = 1 << 16
         let buf = UnsafeMutablePointer<unichar>.allocate(capacity: chunk)
         defer { buf.deallocate() }
-        var h: UInt64 = 0x9E3779B97F4A7C15 ^ UInt64(n)
+        let m: UInt64 = 0x9E3779B97F4A7C15
+        var h0 = m ^ UInt64(n), h1 = m &* 3, h2 = m &* 5, h3 = m &* 7
         var pos = 0
         while pos < n {
             let len = min(chunk, n - pos)
             s.getCharacters(buf, range: NSRange(location: pos, length: len))
+            let words = UnsafeRawPointer(buf)
             var i = 0
+            while i + 16 <= len {
+                let p = words + i * 2
+                h0 = (h0 ^ p.loadUnaligned(as: UInt64.self)) &* m
+                h1 = (h1 ^ p.loadUnaligned(fromByteOffset: 8, as: UInt64.self)) &* m
+                h2 = (h2 ^ p.loadUnaligned(fromByteOffset: 16, as: UInt64.self)) &* m
+                h3 = (h3 ^ p.loadUnaligned(fromByteOffset: 24, as: UInt64.self)) &* m
+                h0 ^= h0 >> 29
+                h1 ^= h1 >> 29
+                h2 ^= h2 >> 29
+                h3 ^= h3 >> 29
+                i += 16
+            }
             while i + 4 <= len {
-                let v = UInt64(buf[i]) | UInt64(buf[i + 1]) << 16 | UInt64(buf[i + 2]) << 32 | UInt64(buf[i + 3]) << 48
-                h = (h ^ v) &* 0x100000001B3
-                h ^= h >> 29
+                h0 = (h0 ^ (words + i * 2).loadUnaligned(as: UInt64.self)) &* m
+                h0 ^= h0 >> 29
                 i += 4
             }
-            while i < len { h = (h ^ UInt64(buf[i])) &* 0x100000001B3; i += 1 }
+            while i < len {
+                h0 = (h0 ^ UInt64(buf[i])) &* m
+                h0 ^= h0 >> 29
+                i += 1
+            }
             pos += len
+        }
+        var h = h0
+        for lane in [h1, h2, h3] {
+            h = (h ^ lane) &* m
+            h ^= h >> 29
         }
         return h
     }
