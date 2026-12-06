@@ -123,48 +123,73 @@ final class ProjectIndex {
         }
     }
 
+    /// Every file below `root` as a path relative to it, folders before what follows them, in the
+    /// order the file system lists them. Reads directories with readdir, which reports each
+    /// entry's type, so only symlinks cost a stat: the index is rebuilt after every change in
+    /// the folder, and a project can hold hundreds of thousands of files.
     static func enumerate(root: URL, excludes: Set<String>, limit: Int) -> [String] {
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
-        // FileManager doesn't list a folder given by a symlink, and reports paths with every
-        // link resolved (/tmp as /private/tmp), so the walk starts from the real path.
+        // The walk starts from the real path, so a folder given by a symlink is listed.
         let real = root.realPathURL
-        guard let en = fm.enumerator(at: URL(fileURLWithPath: real.path, isDirectory: true), includingPropertiesForKeys: keys,
-                                     options: [], errorHandler: { _, _ in true }) else { return [] }
         let list = ExcludeList(excludes)
-        // Standardizing also drops a leading /private, so the forms are compared as standardized paths.
-        let prefixes = Set([real.standardizedFileURL.path, root.standardizedFileURL.path]).map { $0.hasSuffix("/") ? $0 : $0 + "/" }
-        func relative(_ url: URL) -> String? {
-            let path = url.standardizedFileURL.path
-            guard let p = prefixes.first(where: { path.hasPrefix($0) }), path.count > p.count else { return nil }
-            return String(path.dropFirst(p.count))
-        }
         var out: [String] = []
-        for case let url as URL in en {
-            let name = url.lastPathComponent
-            let v = try? url.resourceValues(forKeys: Set(keys))
-            let isDir = v?.isDirectory == true
-            if list.names.contains(name) || name == ".DS_Store" {
-                // skipDescendants() on a file skips the rest of its parent directory.
-                if isDir { en.skipDescendants() }
-                continue
+
+        enum Kind { case file, folder, other }
+        func kind(_ type: UInt8, _ path: @autoclosure () -> String) -> Kind {
+            var type = Int32(type)
+            var info = stat()
+            if type == DT_UNKNOWN {
+                // Some file systems don't report types.
+                guard lstat(path(), &info) == 0 else { return .other }
+                switch info.st_mode & S_IFMT {
+                case S_IFDIR: type = DT_DIR
+                case S_IFREG: type = DT_REG
+                case S_IFLNK: type = DT_LNK
+                default: return .other
+                }
             }
-            if isDir {
-                if list.hasPaths, let rel = relative(url), list.excludes(relativePath: rel) { en.skipDescendants() }
-                continue
+            switch type {
+            case DT_DIR: return .folder
+            case DT_REG: return .file
+            case DT_LNK:
+                // Links to folders aren't followed, so a link back to a parent can't loop, and FIFOs/sockets aren't files.
+                return stat(path(), &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG ? .file : .other
+            default: return .other
             }
-            // Links to folders aren't followed, so a link back to a parent can't loop, and FIFOs/sockets aren't files.
-            if v?.isSymbolicLink == true {
-                var info = stat()
-                guard stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
-            } else if v?.isRegularFile != true {
-                continue
-            }
-            guard let rel = relative(url) else { continue }
-            if list.hasPaths && list.excludes(relativePath: rel) { continue }
-            out.append(rel)
-            if out.count >= limit { break }
         }
+
+        /// Returns false once `limit` files are found.
+        func walk(_ path: String, _ relative: String) -> Bool {
+            guard let dir = opendir(path) else { return true }
+            // The folder is read and closed before its subfolders open, so a deep tree holds one descriptor.
+            var entries: [(name: String, type: UInt8)] = []
+            while let entry = readdir(dir) {
+                let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+                }
+                if name == "." || name == ".." { continue }
+                entries.append((name, entry.pointee.d_type))
+            }
+            closedir(dir)
+            for (name, type) in entries {
+                if list.names.contains(name) || name == ".DS_Store" { continue }
+                let child = path.hasSuffix("/") ? path + name : path + "/" + name
+                let rel = relative.isEmpty ? name : relative + "/" + name
+                switch kind(type, child) {
+                case .folder:
+                    if list.hasPaths && list.excludes(relativePath: rel) { continue }
+                    if !walk(child, rel) { return false }
+                case .file:
+                    if list.hasPaths && list.excludes(relativePath: rel) { continue }
+                    out.append(rel)
+                    if out.count >= limit { return false }
+                case .other:
+                    continue
+                }
+            }
+            return true
+        }
+
+        _ = walk(real.path, "")
         return out
     }
 }

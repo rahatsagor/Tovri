@@ -22,6 +22,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Typing is lighter.** After each key Tovri colors only the lines that
   changed instead of everything on screen, which cuts the work for a keystroke
   in a source file by about 40%.
+- **Projects are indexed faster.** Listing a folder's files for Goto Anything
+  and Find in Files takes about a fifth of the time, which matters most in
+  large projects where files change often.
 - **Files that change on disk reload faster.** A 14 MB log that another
   program appended to now reloads in about 30 ms instead of 190 ms, so
   following a growing log stays smooth.
