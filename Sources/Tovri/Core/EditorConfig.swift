@@ -50,14 +50,14 @@ enum EditorConfig {
     static func properties(for url: URL) -> Properties {
         let path = url.standardizedFileURL.path
         var files: [ConfigFile] = []
-        var dir = url.standardizedFileURL.deletingLastPathComponent()
+        var dir = (path as NSString).deletingLastPathComponent
         for _ in 0..<64 {
-            if let f = load(dir.appendingPathComponent(".editorconfig")) {
+            if let f = load(directory: dir) {
                 files.append(f)
                 if f.isRoot { break }
             }
-            let parent = dir.deletingLastPathComponent()
-            if parent.path == dir.path { break }
+            let parent = (dir as NSString).deletingLastPathComponent
+            if parent == dir { break }
             dir = parent
         }
         var result = Properties()
@@ -74,22 +74,26 @@ enum EditorConfig {
         return result
     }
 
-    private static func load(_ url: URL) -> ConfigFile? {
-        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
-        let stamp = DiskStamp(resolved)
+    /// The `.editorconfig` in `directory`, a standardized path. Every folder above an opened file
+    /// is asked, and most have none, so a miss costs one stat: stat and open follow a symlinked
+    /// file themselves, without the path being resolved first.
+    private static func load(directory: String) -> ConfigFile? {
+        let path = (directory as NSString).appendingPathComponent(".editorconfig")
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        let stamp = DiskStamp(url)
         lock.lock()
-        if let hit = cache[url.path], hit.stamp == stamp { lock.unlock(); return hit.file }
+        if let hit = cache[path], hit.stamp == stamp { lock.unlock(); return hit.file }
         lock.unlock()
         let file: ConfigFile?
-        if stamp != nil, let data = try? LocalHistory.readRegularFile(resolved, limit: 256 * 1024),
+        if stamp != nil, let data = try? LocalHistory.readRegularFile(url, limit: 256 * 1024),
            let text = String(data: data, encoding: .utf8) {
-            file = parse(text, directory: url.deletingLastPathComponent().standardizedFileURL.path)
+            file = parse(text, directory: directory)
         } else {
             file = nil
         }
         lock.lock()
         if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
-        cache[url.path] = (stamp, file)
+        cache[path] = (stamp, file)
         lock.unlock()
         return file
     }

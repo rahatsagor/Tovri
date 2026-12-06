@@ -45,6 +45,42 @@ final class ViewerFeatureTests: XCTestCase {
         XCTAssertEqual(EditorConfig.properties(for: root.appendingPathComponent("other/docs/a.md")).trimTrailingWhitespace, true)
     }
 
+    func testEditorConfigFollowsSymlinksAndChangesOnDisk() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        let src = root.appendingPathComponent("project/src", isDirectory: true)
+        try fm.createDirectory(at: src, withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("shared"), withIntermediateDirectories: true)
+        let file = src.appendingPathComponent("a.ts")
+        let config = root.appendingPathComponent("project/.editorconfig")
+        let shared = root.appendingPathComponent("shared/config")
+        XCTAssertTrue(EditorConfig.properties(for: file).values.isEmpty)
+
+        // A project's .editorconfig can be a link to one kept elsewhere.
+        try "root = true\n[*.ts]\nindent_size = 3\n".write(to: shared, atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: config, withDestinationURL: shared)
+        XCTAssertEqual(EditorConfig.properties(for: file).indentSize, 3)
+        try "root = true\n[*.ts]\nindent_size = 7\nindent_style = tab\n".write(to: shared, atomically: true, encoding: .utf8)
+        XCTAssertEqual(EditorConfig.properties(for: file).indentSize, 7, "the linked file changed")
+
+        // The same file reached through a linked folder.
+        let link = root.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("project"))
+        XCTAssertEqual(EditorConfig.properties(for: link.appendingPathComponent("src/a.ts")).indentSize, 7)
+
+        try fm.removeItem(at: config)
+        XCTAssertTrue(EditorConfig.properties(for: file).values.isEmpty, "the link is gone")
+        try fm.createSymbolicLink(at: config, withDestinationURL: root.appendingPathComponent("missing"))
+        XCTAssertTrue(EditorConfig.properties(for: file).values.isEmpty, "a link to nothing")
+        try fm.removeItem(at: config)
+        try "[*.ts]\nindent_size = 5\n".write(to: config, atomically: true, encoding: .utf8)
+        try "root = true\n[*]\nindent_style = space\n".write(to: root.appendingPathComponent(".editorconfig"), atomically: true, encoding: .utf8)
+        let both = EditorConfig.properties(for: file)
+        XCTAssertEqual(both.indentSize, 5)
+        XCTAssertEqual(both.indentsWithTabs, false, "the folder above still applies")
+    }
+
     func testEditorConfigGlobs() {
         func matches(_ glob: String, _ path: String) -> Bool {
             EditorConfig.globMatches(glob, directory: "/p", path: path)
