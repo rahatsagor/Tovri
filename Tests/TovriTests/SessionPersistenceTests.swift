@@ -184,6 +184,29 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8), "new version")
     }
 
+    func testUncommittedBufferDoesNotQualifyAsAnUnavailableClosedBackup() throws {
+        let doc = Document()
+        doc.restoreBuffer("committed")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        let original = try savedBuffer()
+        doc.restoreBuffer("proposed")
+        var closed = try XCTUnwrap(store.stateProvider?().first)
+        closed.closed = true
+        let proposed = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(closed.bufferNames.first))
+        let blocked = directory.appendingPathComponent("not-a-directory")
+        try Data([1]).write(to: blocked)
+        store.directory = blocked
+        XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+        store.directory = directory
+        try FileManager.default.moveItem(at: proposed, to: directory.appendingPathComponent("away"))
+
+        store.stateProvider = { [closed] }
+        XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+        XCTAssertEqual(try savedBuffer(), original)
+        XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "committed")
+    }
+
     func testSynchronousExitSaveFollowsQueuedSnapshotsAndKeepsTheLatestText() throws {
         let doc = Document()
         bind(doc)

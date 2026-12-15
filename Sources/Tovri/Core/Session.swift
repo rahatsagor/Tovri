@@ -127,6 +127,8 @@ final class SessionStore {
     /// Buffer files garbage collection may delete: ones this store wrote or found in the session it
     /// loaded. Anything else, such as backups listed in an unreadable Session.json, is left alone.
     private var ownedBuffers: Set<String> = []
+    /// Files written before a failed manifest update are owned, but not committed.
+    private var committedBuffers: Set<String> = []
     private var generation = 0
     private var pendingWrites: [String: BufferWrite] = [:]
     private var allowLarge = false
@@ -261,6 +263,38 @@ final class SessionStore {
         }
     }
 
+    private struct SavePlan {
+        var session: AppSession
+        var keep: Set<String> = []
+        var required: Set<String> = []
+        var replacements: [(RecoveryReference, TabSession)] = []
+
+        // Resolve on the writer queue, after all earlier attempts have finished.
+        // A single active window can mix retained drafts and required new writes.
+        init(_ snapshot: AppSession, committed: Set<String>) {
+            session = snapshot
+            for (wi, window) in snapshot.windows.enumerated() {
+                for (gi, group) in window.groups.enumerated() {
+                    for (ti, tab) in group.tabs.enumerated() {
+                        if case .retain(let reference) = tab.recovery {
+                            let original = reference.committed
+                            session.windows[wi].groups[gi].tabs[ti] = original
+                            if let name = original.buffer { keep.insert(name) }
+                            continue
+                        }
+                        guard let name = tab.buffer else { continue }
+                        keep.insert(name)
+                        if window.isRecoverySnapshot && committed.contains(name) { continue }
+                        required.insert(name)
+                        if case .replace(let reference) = tab.recovery {
+                            replacements.append((reference, tab))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Synchronous callers must check the result before discarding any open documents.
     /// Asynchronous calls report successful scheduling; failed writes are retried on the next save.
     @discardableResult
@@ -304,6 +338,7 @@ final class SessionStore {
                 if unlink(file.path) != 0 && errno != ENOENT {
                     return .failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
                 }
+                writtenLock.withLock { committedBuffers = [] }
                 collectBuffers(in: dir, keeping: [], pass: pass)
                 return .success(())
             }
@@ -328,29 +363,8 @@ final class SessionStore {
         writtenLock.unlock()
         let work = { [self] () -> Result<Void, Error> in
             let result = Result {
-                // Resolve retained tabs here, not on the main thread: a replacement
-                // queued before a preference change may have succeeded or failed.
-                var session = snapshot
-                var replacements: [(RecoveryReference, TabSession)] = []
-                for (wi, window) in snapshot.windows.enumerated() {
-                    for (gi, group) in window.groups.enumerated() {
-                        for (ti, tab) in group.tabs.enumerated() {
-                            switch tab.recovery {
-                            case .retain(let reference):
-                                session.windows[wi].groups[gi].tabs[ti] = reference.committed
-                            case .replace(let reference):
-                                replacements.append((reference, tab))
-                            case nil: break
-                            }
-                        }
-                    }
-                }
-                let active = Set(session.windows.lazy.filter { !$0.isRecoverySnapshot }.flatMap(\.bufferNames))
-                let held = Set(session.windows.lazy.filter(\.isRecoverySnapshot).flatMap(\.bufferNames))
-                let unconfirmed = writtenLock.withLock { held.subtracting(ownedBuffers) }
-                let required = active.union(unconfirmed)
-                let keep = active.union(held)
-                let data = try JSONEncoder().encode(session)
+                let plan = SavePlan(snapshot, committed: writtenLock.withLock { committedBuffers })
+                let data = try JSONEncoder().encode(plan.session)
                 let fm = FileManager.default
                 // Unsaved buffers can hold secrets, so only this user may read them.
                 let privateFolder: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
@@ -366,18 +380,18 @@ final class SessionStore {
                     ownedBuffers.insert(write.name)
                     writtenLock.unlock()
                 }
-                // Closed-window snapshots can reference buffers without queueing new writes.
-                for name in required {
+                for name in plan.required {
                     let buffer = dir.appendingPathComponent(name)
                     guard Self.isRegularBuffer(buffer) else {
                         throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: buffer.path])
                     }
                 }
                 try data.write(to: file, options: .atomic)
-                for (reference, tab) in replacements { reference.commit(tab) }
+                writtenLock.withLock { committedBuffers = plan.keep }
+                for (reference, tab) in plan.replacements { reference.commit(tab) }
                 try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
                 // Only collect unreferenced backups after the new manifest is on disk.
-                collectBuffers(in: dir, keeping: keep, pass: pass)
+                collectBuffers(in: dir, keeping: plan.keep, pass: pass)
             }
             if case .failure = result {
                 writtenLock.lock()
@@ -407,7 +421,8 @@ final class SessionStore {
             return nil
         }
         writtenLock.lock()
-        ownedBuffers.formUnion(session.windows.lazy.flatMap(\.bufferNames))
+        committedBuffers = Set(session.windows.lazy.flatMap(\.bufferNames))
+        ownedBuffers.formUnion(committedBuffers)
         writtenLock.unlock()
         return session
     }

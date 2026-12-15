@@ -68,10 +68,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
   them, even after restarting Tovri.
 - If a replacement backup or session file fails to save, Tovri keeps the
   last committed draft even if you turn off Hot Exit while saves are queued.
-- Tovri remembers missing backups for files and untitled drafts across
-  launches without blocking backups of new work. When a backup returns,
-  retry from File → Reopen Closed Window. If the file has unsaved edits,
-  Tovri opens the recovered text as a separate copy.
+- A missing backup no longer blocks saving other tabs in the same window
+  when Hot Exit is off. Tovri remembers missing backups across launches.
+  When a backup returns, retry from File → Reopen Closed Window. If the
+  file has unsaved edits, Tovri opens the recovered text as a separate copy.
 - Tovri keeps a copy of a damaged session file before saving a new one.
 - **Large files get a backup even after you stop typing.** If the last edit
   came too soon after a backup, Tovri now backs it up when the wait ends.

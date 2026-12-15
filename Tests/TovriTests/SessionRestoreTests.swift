@@ -552,6 +552,47 @@ final class SessionRestoreTests: XCTestCase {
         }
     }
 
+    func testMissingRetainedTabAllowsOtherTabsToPersistWithRestoreOn() throws {
+        try withRecoveredDraft { c, _, backup in
+            AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+            let away = directory.appendingPathComponent("away")
+            try FileManager.default.moveItem(at: backup, to: away)
+            let url = try file("other.txt", Data("other".utf8))
+            _ = try XCTUnwrap(c.open(url: url))
+            try store.saveNow(synchronously: true).get()
+            let window = try XCTUnwrap(store.load()?.windows.first)
+            XCTAssertEqual(window.bufferNames, [backup.lastPathComponent])
+            XCTAssertTrue(window.groups.flatMap(\.tabs).contains { $0.path == url.path })
+            let nextLaunch = MainWindowController()
+            defer { close(nextLaunch) }
+            nextLaunch.restore(window)
+            XCTAssertEqual(store.deferredWindows.flatMap(\.bufferNames), [backup.lastPathComponent])
+            XCTAssertNotNil(nextLaunch.allOpenDocuments().first { $0.url == url })
+            store.stateProvider = { [nextLaunch.sessionState()] }
+            try FileManager.default.moveItem(at: away, to: backup)
+            try store.saveNow(synchronously: true).get()
+            let retry = MainWindowController()
+            defer { close(retry) }
+            retry.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+            let draft = try document(in: retry) { $0.url == nil }
+            XCTAssertEqual(draft.string as String, "original")
+        }
+    }
+
+    func testRetainingOneTabDoesNotWaiveAnotherTabsRequiredBackup() throws {
+        try withRecoveredDraft { c, _, backup in
+            AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+            let original = try Data(contentsOf: store.sessionFile)
+            var mixed = c.sessionState()
+            mixed.groups[0].tabs.append(TabSession(path: nil, buffer: "not-written.txt", selection: 0,
+                                                   selectionLength: 0, scrollX: 0, scrollY: 0))
+            store.stateProvider = { [mixed] }
+            XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+            XCTAssertEqual(try Data(contentsOf: store.sessionFile), original)
+            XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "original")
+        }
+    }
+
     func testBackupMissingOnlyDuringInitialRestoreSurvivesCleanup() throws {
         let url = try file("story.txt", Data("on disk".utf8))
         let away = directory.appendingPathComponent("away")
