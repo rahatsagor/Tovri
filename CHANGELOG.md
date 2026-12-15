@@ -39,6 +39,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Large files get a backup even after you stop typing.** If the last edit
   came too soon after a backup, Tovri now backs it up when the wait ends.
   If the previous backup is missing, Tovri skips the wait.
+- **Restoring a session keeps the right tab and split active** when an
+  earlier file is missing or only unsaved work is reopened.
 
 ## [0.7.1] - 2026-11-24
 

@@ -95,6 +95,33 @@ final class SessionTests: XCTestCase {
         }
     }
 
+    func testHotExitKeepsTheActiveSplitWhenACleanGroupIsRemoved() throws {
+        var window = closedWindow(folder: nil, buffer: nil)
+        window.layout = "columns3"
+        window.groups.append(closedWindow(folder: nil, buffer: "active").groups[0])
+        window.groups.append(closedWindow(folder: nil, buffer: "right").groups[0])
+        window.activeGroup = 1
+        let kept = try XCTUnwrap(SessionStore.hotExitOnlyWindows(from: [window]).first)
+        XCTAssertEqual(kept.layout, "columns2")
+        XCTAssertEqual(kept.groups[kept.activeGroup].tabs.first?.buffer, "active")
+    }
+
+    func testRestoreKeepsTheActiveTabWhenAnEarlierFileDisappears() {
+        var window = closedWindow(folder: nil, buffer: nil)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        window.groups[0].tabs = ["gone", "active", "last"].map { name in
+            var tab = window.groups[0].tabs[0]
+            tab.path = root.appendingPathComponent(name).path
+            tab.isNewFile = name != "gone"
+            return tab
+        }
+        window.groups[0].selected = 1
+        withController { controller in
+            controller.restore(window)
+            XCTAssertEqual(controller.activeDocument?.url?.lastPathComponent, "active")
+        }
+    }
+
     func testUnopenedTabKeepsItsPendingSelectionLength() {
         withController { controller in
             let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")

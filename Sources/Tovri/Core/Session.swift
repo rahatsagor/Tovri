@@ -165,9 +165,11 @@ final class SessionStore {
             var copy = w
             copy.folder = nil
             var groups: [GroupSession] = []
-            for g in w.groups {
+            var active = 0
+            for (index, g) in w.groups.enumerated() {
                 let dirtyTabs = g.tabs.filter { $0.buffer != nil }
                 guard !dirtyTabs.isEmpty else { continue }
+                if index < w.activeGroup { active += 1 }
                 let oldSel = (g.selected >= 0 && g.selected < g.tabs.count) ? g.tabs[g.selected] : nil
                 let newSel = oldSel.flatMap { s in
                     dirtyTabs.firstIndex { $0.buffer == s.buffer && $0.path == s.path && $0.untitledName == s.untitledName }
@@ -176,8 +178,9 @@ final class SessionStore {
             }
             guard !groups.isEmpty else { return nil }
             copy.groups = groups
-            copy.activeGroup = min(max(0, w.activeGroup), groups.count - 1)
+            copy.activeGroup = min(active, groups.count - 1)
             if groups.count == 1 { copy.layout = LayoutMode.single.rawValue }
+            if groups.count == 2 && w.layout == LayoutMode.columns3.rawValue { copy.layout = LayoutMode.columns2.rawValue }
             return copy
         }
     }

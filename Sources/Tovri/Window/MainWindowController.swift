@@ -2592,7 +2592,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         setLayout(LayoutMode(rawValue: s.layout) ?? .single)
         for (gi, gsess) in s.groups.enumerated() where gi < groups.count {
             let g = groups[gi]
-            for t in gsess.tabs {
+            var selected = 0
+            for (index, t) in gsess.tabs.enumerated() {
+                // Missing files and duplicate tabs don't take a slot in the restored group.
+                if index == gsess.selected { selected = g.tabs.count }
                 var doc: Document?
                 let encoding = t.encoding.flatMap(TextEncoding.init(rawValue:))
                 if let p = t.path {
@@ -2641,12 +2644,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                     d.noteSessionSource(source)
                 }
                 if let marks = t.bookmarks, shown.bookmarks.isEmpty { shown.bookmarks.set(marks, lineCount: shown.lines.count) }
-                if g.index(of: shown) != nil { continue }
+                if let existing = g.index(of: shown) {
+                    if index == gsess.selected { selected = existing }
+                    continue
+                }
                 let tab = g.add(shown, select: false)
                 tab.pendingSelection = NSRange(location: t.selection, length: t.selectionLength)
                 tab.pendingScroll = CGPoint(x: t.scrollX, y: t.scrollY)
             }
-            if !g.tabs.isEmpty { g.select(min(max(0, gsess.selected), g.tabs.count - 1), focus: false) }
+            if !g.tabs.isEmpty { g.select(min(selected, g.tabs.count - 1), focus: false) }
         }
         activeGroupIndex = min(max(0, s.activeGroup), groups.count - 1)
         updateGroupFocus()
