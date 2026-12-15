@@ -45,6 +45,19 @@ final class FindTests: XCTestCase {
         body(editor, editor.findBar!)
     }
 
+    func testWholeWordRefreshesWhenTheDocumentLanguageChanges() {
+        withFind("$el el", query: "el", replacement: "item") { editor, bar in
+            FindState.shared.wholeWord = true
+            bar.queryDidChange()
+            XCTAssertEqual(editor.textView.findMatches.count, 2)
+            editor.textView.setAllSelections([NSRange(location: 1, length: 2)], scroll: false)
+            editor.document.setLanguage(LanguageRegistry.shared.language(id: "javascript")!)
+            XCTAssertEqual(editor.textView.findMatches, [NSRange(location: 4, length: 2)])
+            bar.replaceCurrent()
+            XCTAssertEqual(editor.document.string as String, "$el el")
+        }
+    }
+
     func testRepeatedReplaceAllKeepsSeparateSelectionsSeparate() {
         withFind("foo\nfoo\nfoo\n", query: "foo", replacement: "food") { editor, bar in
             let original = [NSRange(location: 0, length: 4), NSRange(location: 8, length: 4)]

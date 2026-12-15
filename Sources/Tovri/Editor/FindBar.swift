@@ -350,6 +350,10 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     // MARK: Matching
 
+    func documentLanguageDidChange() {
+        if !isHidden && FindState.shared.wholeWord { search(selectNearest: false, debounce: 0) }
+    }
+
     /// Reloads replace the whole buffer, so neither cached matches nor an in-flight search is valid.
     func documentDidReload() {
         setScope([])

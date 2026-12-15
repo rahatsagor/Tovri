@@ -749,6 +749,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
 
     func documentLanguageDidChange() {
         updateSpellChecking()
+        findBar?.documentLanguageDidChange()
         if !isMarkdown { setMarkdownPreview(false) }
         colorizer.clearAll()
         colorizeVisible()

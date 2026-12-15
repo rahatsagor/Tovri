@@ -178,7 +178,8 @@ enum ReplaceInFiles {
                 continue
             }
             let text = doc.string as String
-            let isWordChar = plan.options.wholeWord ? FindState.wordCharTest(doc.language) : nil
+            // Changing the language does not change editVersion. Keep the preview's word rules.
+            let isWordChar = plan.options.wholeWord ? FindState.wordCharTest(f.language) : nil
             let edits = edits(in: text, re, options: plan.options, replacement: plan.replacement, isWordChar: isWordChar)
             guard !edits.isEmpty else {
                 out.skipped = "It no longer has any matches."

@@ -46,6 +46,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   earlier file is missing or only unsaved work is reopened.
 - **Find in Selection keeps separate selections apart.** Repeating Replace
   All, even after Undo and Redo, leaves the text between them untouched.
+- **Whole Word follows the file's language** when you switch languages.
+  Replace in Files still changes only the matches you previewed.
 
 ## [0.7.1] - 2026-11-24
 

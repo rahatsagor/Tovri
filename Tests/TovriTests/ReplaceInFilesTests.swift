@@ -140,6 +140,17 @@ final class ReplaceInFilesTests: XCTestCase {
 
     // MARK: Open documents
 
+    func testWholeWordReplaceKeepsThePreviewedMatchesAfterALanguageChange() throws {
+        let dir = try makeFolder(["a.js": utf8("$el el\n")])
+        let doc = try Document(contentsOf: dir.appendingPathComponent("a.js"))
+        let p = try plan(options("el", in: dir, wholeWord: true), "item", open: [doc])
+        XCTAssertEqual(p.matches, 1)
+        doc.setLanguage(LanguageRegistry.shared.plain)
+        let out = apply(p)
+        XCTAssertEqual(out["a.js"]?.replaced, 1)
+        XCTAssertEqual(doc.string as String, "$el item\n")
+    }
+
     func testOpenDocumentsGetOneUndoableEditAndTheFileOnDiskIsUntouched() throws {
         let dir = try makeFolder(["dirty.txt": utf8("alpha\n"), "clean.txt": utf8("alpha alpha\n")])
         let dirty = try Document(contentsOf: dir.appendingPathComponent("dirty.txt"))
