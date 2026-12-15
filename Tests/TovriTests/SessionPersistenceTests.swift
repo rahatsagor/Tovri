@@ -130,6 +130,44 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8), doc.string as String)
     }
 
+    func testLargeBufferGetsItsDeferredBackupEvenIfTypingStops() throws {
+        let doc = Document()
+        doc.restoreBuffer(String(repeating: "large buffer\n", count: 334_000))
+        bind(doc)
+        var now: TimeInterval = 1000
+        store.nowProvider = { now }
+        store.saveNow(synchronously: false)
+        store.queue.sync {}
+        let original = try savedBuffer()
+
+        now = 1059.95
+        doc.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "last edit\n")
+        store.saveNow(synchronously: false)
+        store.queue.sync {}
+        XCTAssertEqual(try savedBuffer(), original)
+
+        now = 1061
+        let provider = try XCTUnwrap(store.stateProvider)
+        let retried = expectation(description: "Backup resumes when the interval expires")
+        store.stateProvider = { retried.fulfill(); return provider() }
+        wait(for: [retried], timeout: 2)
+        store.queue.sync {}
+        XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8).prefix(10), "last edit\n")
+    }
+
+    func testLargeBufferDoesNotWaitWhenThePreviousBackupIsGone() throws {
+        let doc = Document()
+        doc.restoreBuffer(String(repeating: "large buffer\n", count: 334_000))
+        bind(doc)
+        store.saveNow(synchronously: false)
+        store.queue.sync {}
+        try FileManager.default.removeItem(at: savedBuffer())
+        doc.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "new\n")
+        store.saveNow(synchronously: false)
+        store.queue.sync {}
+        XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8).prefix(4), "new\n")
+    }
+
     func testClosedWindowSnapshotCannotCommitWithAMissingBuffer() throws {
         let doc = Document()
         doc.restoreBuffer("closed-window work")

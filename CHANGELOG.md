@@ -34,6 +34,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
   line of a minified file, each move used to recount the whole line for the
   status bar's column, taking about a tenth of a second on a 2 MB line.
 
+### Fixed
+
+- **Large files get a backup even after you stop typing.** If the last edit
+  came too soon after a backup, Tovri now backs it up when the wait ends.
+  If the previous backup is missing, Tovri skips the wait.
+
 ## [0.7.1] - 2026-11-24
 
 ### Changed

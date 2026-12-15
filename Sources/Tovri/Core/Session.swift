@@ -92,7 +92,8 @@ final class SessionStore {
     private var allowLarge = false
     private static let largeBuffer = 4_000_000
     private var lastLargeWrite: [UUID: TimeInterval] = [:]
-    var nowProvider: () -> TimeInterval = { Date.timeIntervalSinceReferenceDate }
+    private var deferredBackupDelay: TimeInterval?
+    var nowProvider: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     lazy var directory: URL = AppRuntime.supportDirectory
 
@@ -116,6 +117,7 @@ final class SessionStore {
     func bufferName(for doc: Document) -> String? {
         writtenLock.lock()
         let written = writtenVersions[doc.id]
+        let inFlight = inFlightBuffers[doc.id]
         writtenLock.unlock()
         let available = written.flatMap { buffer in
             FileManager.default.fileExists(atPath: bufferDirectory.appendingPathComponent(buffer.name).path) ? buffer : nil
@@ -124,21 +126,19 @@ final class SessionStore {
         // A new version must not overwrite a buffer referenced by the last committed session.
         let name = "\(doc.id.uuidString)-\(doc.editVersion).txt"
         if pendingWrites[name] != nil { return name }
-        writtenLock.lock()
-        let sameInFlight = inFlightBuffers[doc.id] == name
-        writtenLock.unlock()
-        if sameInFlight { return name }
+        if inFlight == name { return name }
         if doc.length > SessionStore.largeBuffer && !allowLarge {
             // Copying a huge buffer stalls typing, so between quits it is backed up less often,
             // reusing the buffer currently being written on `queue` or already on disk.
             let now = nowProvider()
             let interval = max(60, Double(doc.length) / 1_000_000 * 3)
             writtenLock.lock()
-            let last = lastLargeWrite[doc.id]
-            let inFlight = inFlightBuffers[doc.id]
-            if let last, now - last < interval {
+            let fallback = inFlight ?? available?.name
+            if let last = lastLargeWrite[doc.id], now - last < interval,
+               fallback != nil || pendingWrites.values.contains(where: { $0.documentID == doc.id }) {
                 writtenLock.unlock()
-                return inFlight ?? available?.name
+                deferredBackupDelay = min(deferredBackupDelay ?? interval, interval - (now - last))
+                return fallback
             }
             lastLargeWrite[doc.id] = now
             writtenLock.unlock()
@@ -205,6 +205,7 @@ final class SessionStore {
                         if (try? fm.removeItem(at: dir.appendingPathComponent(f))) != nil { ownedBuffers.remove(f) }
                     }
                     writtenVersions.removeAll()
+                    lastLargeWrite.removeAll()
                 }
                 writtenLock.unlock()
                 return .success(())
@@ -220,8 +221,17 @@ final class SessionStore {
         let pass = generation
         writtenLock.unlock()
         allowLarge = synchronously
+        deferredBackupDelay = nil
         var windows = provider()
         allowLarge = false
+        // The last edit may be inside the throttle window. Don't require another keystroke
+        // to back it up. A newer pass will have recalculated the earliest remaining delay.
+        if let delay = deferredBackupDelay {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.generation == pass else { return }
+                self.saveNow(synchronously: false)
+            }
+        }
         if !Settings.shared.restoreSession && Settings.shared.hotExit {
             windows = SessionStore.hotExitOnlyWindows(from: windows)
         }
@@ -285,6 +295,7 @@ final class SessionStore {
                         if (try? fm.removeItem(at: dir.appendingPathComponent(f))) != nil { ownedBuffers.remove(f) }
                     }
                     writtenVersions = writtenVersions.filter { keep.contains($0.value.name) }
+                    lastLargeWrite = lastLargeWrite.filter { writtenVersions[$0.key] != nil }
                 }
                 writtenLock.unlock()
             }
