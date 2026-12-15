@@ -9,7 +9,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-16
+## [0.8.1] - 2026-12-16
 
 ### Added
 
@@ -30,6 +30,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Filtering and sorting large Git change lists is faster, especially when
+  many files have the same status or number of changed lines.
 - Document windows wait to build the sidebar until you open a folder or
   show the sidebar.
 - Settings loads panes on demand and opens without waiting for the
@@ -711,8 +713,8 @@ agent just changed.
 - VoiceOver reads tabs, the status bar, the sidebar's Git status and the
   empty editor's shortcuts and recent files.
 
-[Unreleased]: https://github.com/rahatsagor/Tovri/compare/v0.8.0...HEAD
-[0.8.0]: https://github.com/rahatsagor/Tovri/compare/v0.7.1...v0.8.0
+[Unreleased]: https://github.com/rahatsagor/Tovri/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/rahatsagor/Tovri/compare/v0.7.1...v0.8.1
 [0.7.1]: https://github.com/rahatsagor/Tovri/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/rahatsagor/Tovri/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/rahatsagor/Tovri/compare/v0.6.2...v0.6.3
