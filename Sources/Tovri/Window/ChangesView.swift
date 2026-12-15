@@ -190,8 +190,8 @@ final class ChangesView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate,
     var onFilterChange: ((ChangeFilter) -> Void)?
     private(set) var allFiles: [GitRepository.ChangedFile] = []
     private(set) var files: [GitRepository.ChangedFile] = []
-    private var stagedFiles: [GitRepository.ChangedFile] = []
-    private var unstagedFiles: [GitRepository.ChangedFile] = []
+    private var stagedCount = 0
+    private var pathOrder: [Int] = []
     private var stagedPaths: Set<String> = []
     private var lastRoot: URL?
 
@@ -357,6 +357,7 @@ final class ChangesView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate,
 
     func setFiles(_ new: [GitRepository.ChangedFile], stagedPaths: Set<String>? = nil, root: URL? = nil) {
         allFiles = new
+        pathOrder = []
         self.stagedPaths = stagedPaths ?? Set(new.filter(\.staged).map(\.path))
         if let root { lastRoot = root }
         rebuildRows()
@@ -386,18 +387,37 @@ final class ChangesView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate,
         let prevAnchor = list.selectedRowIndexes.first
         let selected = Set(selectedFiles.map(ChangesView.key))
         let terms = ChangesView.queryTerms(query)
-        let matched = allFiles.filter { filter.matches($0) && ChangesView.matchesQuery($0, terms: terms) }
-        stagedFiles = sort.sorted(matched.filter(\.staged))
-        unstagedFiles = sort.sorted(matched.filter { !$0.staged })
-        files = stagedFiles + unstagedFiles
-        rows = []
-        rows.reserveCapacity(files.count + 2)
-        for (staged, section) in [(true, stagedFiles), (false, unstagedFiles)] where !section.isEmpty {
-            rows.append(Row(staged: staged, file: nil))
-            rows += section.map { Row(staged: staged, file: $0) }
+        // Reuse path indices across filters and sorts for this snapshot.
+        // A stable sort by status or count then preserves natural path ties.
+        func matches(_ index: Int) -> Bool {
+            let file = allFiles[index]
+            return filter.matches(file) && ChangesView.matchesQuery(file, terms: terms)
+        }
+        let order: [Int]
+        if sort == .name {
+            order = allFiles.indices.filter(matches)
+        } else {
+            if pathOrder.isEmpty {
+                pathOrder = allFiles.indices.sorted { allFiles[$0].path.localizedStandardCompare(allFiles[$1].path) == .orderedAscending }
+            }
+            order = pathOrder.filter(matches)
+        }
+        let sorted = sort.orderedIndices(order, in: allFiles)
+        files.removeAll(keepingCapacity: sorted.count >= files.capacity / 2)
+        rows.removeAll(keepingCapacity: sorted.count >= rows.capacity / 2)
+        files.reserveCapacity(sorted.count)
+        rows.reserveCapacity(sorted.count + 2)
+        for staged in [true, false] {
+            let start = files.count
+            for i in sorted where allFiles[i].staged == staged {
+                if files.count == start { rows.append(Row(staged: staged, file: nil)) }
+                files.append(allFiles[i])
+                rows.append(Row(staged: staged, file: allFiles[i]))
+            }
+            if staged { stagedCount = files.count }
         }
         list.reloadData()
-        var keep = IndexSet(rows.indices.filter { rows[$0].file.map { selected.contains(ChangesView.key($0)) } ?? false })
+        var keep = selected.isEmpty ? IndexSet() : IndexSet(rows.indices.filter { rows[$0].file.map { selected.contains(ChangesView.key($0)) } ?? false })
         if keep.isEmpty, let prevAnchor, !selected.isEmpty {
             let target = min(prevAnchor, max(0, rows.count - 1))
             if let down = (target..<rows.count).first(where: { rows[$0].file != nil }) {
@@ -529,7 +549,9 @@ final class ChangesView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate,
         list.selectedRowIndexes.compactMap { $0 < rows.count ? rows[$0].file : nil }
     }
 
-    private func section(staged: Bool) -> [GitRepository.ChangedFile] { staged ? stagedFiles : unstagedFiles }
+    private func section(staged: Bool) -> [GitRepository.ChangedFile] {
+        staged ? Array(files.prefix(stagedCount)) : Array(files.dropFirst(stagedCount))
+    }
 
     private func sectionActionTitle(staged: Bool) -> String {
         staged ? (isFiltered ? "Unstage Shown" : "Unstage All") : (isFiltered ? "Stage Shown" : "Stage All")
@@ -646,7 +668,7 @@ final class ChangesView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate,
             let cell = (outlineView.makeView(withIdentifier: id, owner: nil) as? ChangeSectionCell) ?? ChangeSectionCell()
             cell.identifier = id
             let staged = row.staged
-            cell.configure(staged: staged, count: section(staged: staged).count, actionTitle: sectionActionTitle(staged: staged)) { [weak self] in
+            cell.configure(staged: staged, count: staged ? stagedCount : files.count - stagedCount, actionTitle: sectionActionTitle(staged: staged)) { [weak self] in
                 guard let self else { return }
                 self.onListAction?(self.section(staged: staged), staged ? .unstage : .stage)
             }

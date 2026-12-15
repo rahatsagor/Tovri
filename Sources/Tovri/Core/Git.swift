@@ -126,33 +126,28 @@ enum ChangeSort: String, CaseIterable {
         }
     }
 
-    func sorted(_ files: [GitRepository.ChangedFile]) -> [GitRepository.ChangedFile] {
-        guard files.count > 1 else { return files }
+    /// Status and count receive path-ordered indices. Stable sorting keeps
+    /// ties in path order without repeating localized comparisons.
+    func orderedIndices(_ indices: [Int], in files: [GitRepository.ChangedFile]) -> [Int] {
+        guard indices.count > 1 else { return indices }
         switch self {
         case .path:
-            return files.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            return indices
         case .name:
-            let keyed = files.map { f -> (name: Substring, file: GitRepository.ChangedFile) in
-                let name = f.path.lastIndex(of: "/").map { f.path[f.path.index(after: $0)...] } ?? f.path[...]
-                return (name, f)
+            let keyed = indices.map { i -> (name: Substring, index: Int) in
+                let path = files[i].path
+                return (path.lastIndex(of: "/").map { path[path.index(after: $0)...] } ?? path[...], i)
             }
             return keyed.sorted { a, b in
                 let cmp = a.name.localizedStandardCompare(b.name)
                 if cmp != .orderedSame { return cmp == .orderedAscending }
-                return a.file.path.localizedStandardCompare(b.file.path) == .orderedAscending
-            }.map(\.file)
+                return files[a.index].path.localizedStandardCompare(files[b.index].path) == .orderedAscending
+            }.map(\.index)
         case .status:
-            return files.sorted { a, b in
-                if a.status.sortRank != b.status.sortRank { return a.status.sortRank < b.status.sortRank }
-                return a.path.localizedStandardCompare(b.path) == .orderedAscending
-            }
+            return indices.sorted { files[$0].status.sortRank < files[$1].status.sortRank }
         case .changes:
-            return files.sorted { a, b in
-                let ca = a.added.map { $0 + (a.removed ?? 0) } ?? -1
-                let cb = b.added.map { $0 + (b.removed ?? 0) } ?? -1
-                if ca != cb { return ca > cb }
-                return a.path.localizedStandardCompare(b.path) == .orderedAscending
-            }
+            let counts = files.map { file in file.added.map { $0 + (file.removed ?? 0) } ?? -1 }
+            return indices.sorted { counts[$0] > counts[$1] }
         }
     }
 }

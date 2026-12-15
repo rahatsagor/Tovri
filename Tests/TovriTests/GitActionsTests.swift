@@ -557,6 +557,29 @@ final class GitActionsTests: XCTestCase {
         XCTAssertFalse(v.list.selectedRowIndexes.isEmpty)
     }
 
+    func testChangeSortKeepsNaturalTiesAcrossFiltersAndNewSnapshots() {
+        let view = ChangesView()
+        view.filter = .all
+        view.sort = .changes
+        let sample: [GitRepository.ChangedFile] = [
+            .init(path: "File10", status: .modified, added: 2, removed: 0),
+            .init(path: "File2", status: .modified, added: 1, removed: 1),
+            .init(path: "File5", status: .modified, added: 1, removed: 1, staged: true),
+        ]
+        view.setFiles(sample)
+        XCTAssertEqual(view.files.map(\.path), ["File5", "File2", "File10"])
+        view.filter = .unstaged
+        view.sort = .status
+        XCTAssertEqual(view.files.map(\.path), ["File2", "File10"])
+        view.setFiles([sample[1], sample[0], sample[2]])
+        XCTAssertEqual(view.files.map(\.path), ["File2", "File10"])
+        view.sort = .changes
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        let path = root.appendingPathComponent("File10").standardizedFileURL.resolvingSymlinksInPath().path
+        view.updateLiveCounts([path: (4, 1)], root: root)
+        XCTAssertEqual(view.files.map(\.path), ["File10", "File2"])
+    }
+
     func testChangesViewSortsByPathNameStatusAndLinesChanged() throws {
         let d = AppRuntime.defaults
         let oldFilter = d.object(forKey: Settings.Key.gitChangesFilter)
