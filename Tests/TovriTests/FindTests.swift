@@ -45,6 +45,37 @@ final class FindTests: XCTestCase {
         body(editor, editor.findBar!)
     }
 
+    func testRepeatedReplaceAllKeepsSeparateSelectionsSeparate() {
+        withFind("foo\nfoo\nfoo\n", query: "foo", replacement: "food") { editor, bar in
+            let original = [NSRange(location: 0, length: 4), NSRange(location: 8, length: 4)]
+            let updated = [NSRange(location: 0, length: 5), NSRange(location: 9, length: 5)]
+            editor.textView.setAllSelections(original)
+            editor.showFindBar(replace: true)
+            bar.replaceAll()
+            XCTAssertEqual(bar.scope, updated)
+            editor.document.undoManager.undo()
+            XCTAssertEqual(bar.scope, original)
+            editor.document.undoManager.redo()
+            XCTAssertEqual(bar.scope, updated)
+            bar.replaceAll()
+            XCTAssertEqual(editor.document.string as String, "foodd\nfoo\nfoodd\n")
+        }
+    }
+
+    func testDeletingAllScopedTextDoesNotExposeTheGapToReplaceAll() {
+        withFind("foo\nfoo\nfoo\n", query: "foo\\n", replacement: "") { editor, bar in
+            editor.textView.setAllSelections([NSRange(location: 0, length: 4), NSRange(location: 8, length: 4)])
+            editor.showFindBar(replace: true)
+            bar.replaceAll()
+            XCTAssertEqual(editor.document.string as String, "foo\n")
+            XCTAssertFalse(bar.scope.isEmpty)
+            XCTAssertTrue(editor.textView.findMatches.isEmpty)
+            bar.dismiss()
+            editor.document.undoManager.undo()
+            XCTAssertTrue(bar.scope.isEmpty)
+        }
+    }
+
     func testZeroWidthMatchesCanBeFoundAndSteppedThrough() {
         withFind("a\nb", query: "^", replacement: "> ") { editor, bar in
             XCTAssertEqual(editor.textView.findMatches, [NSRange(location: 0, length: 0), NSRange(location: 2, length: 0)])

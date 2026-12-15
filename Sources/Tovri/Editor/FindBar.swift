@@ -136,6 +136,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private static let syncLimit = 300_000
     /// Find in Selection: the ranges searched instead of the whole document, kept in step with edits.
     private(set) var scope: [NSRange] = []
+    private var scopeGeneration = 0
 
     init(editor: EditorView) {
         self.editor = editor
@@ -251,7 +252,10 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     /// Limits finding and replacing to `ranges`; empty searches the whole document again.
-    func setScope(_ ranges: [NSRange]) { applyScope(ranges.filter { $0.length > 0 }) }
+    func setScope(_ ranges: [NSRange]) {
+        scopeGeneration += 1
+        applyScope(ranges.filter { $0.length > 0 })
+    }
 
     /// Keeps empty ranges: once edits remove all of the scope, nothing matches rather than the whole file.
     private func applyScope(_ ranges: [NSRange]) {
@@ -553,21 +557,45 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     func replaceAll() {
+        guard !editor.document.isReadOnly else { NSSound.beep(); return }
         guard let re = FindState.shared.makeRegex(wordBoundaries: false) else { return }
         let text = editor.document.string as String
         let ranges = scope.isEmpty ? [NSRange(location: 0, length: editor.document.length)] : scope
         let isWordChar = wordCharTest
         var edits: [TextEdit] = []
-        for range in ranges where range.length > 0 {
+        // TextKit reports a batch as one span, including the gaps between selections.
+        // Track each selection's own change in length before that information is lost.
+        var updatedScope = scope
+        var delta = 0
+        for (i, range) in ranges.enumerated() {
+            if !scope.isEmpty { updatedScope[i].location += delta }
+            guard range.length > 0 else { continue }
+            let before = delta
             FindState.enumerateMatches(re, in: text, range: range, isWordChar: isWordChar) { m in
-                edits.append(TextEdit(m.range, FindState.shared.replacementString(for: m, in: text, regex: re)))
+                let replacement = FindState.shared.replacementString(for: m, in: text, regex: re)
+                edits.append(TextEdit(m.range, replacement))
+                if !scope.isEmpty { delta += replacement.utf16.count - m.range.length }
                 return true
             }
+            if !scope.isEmpty { updatedScope[i].length += delta - before }
         }
         guard !edits.isEmpty else { NSSound.beep(); return }
+        if scope.count > 1 { registerScopeUndo(apply: scope, inverse: nil) }
         editor.textView.performEdits(edits, selection: .preserve, actionName: "Replace All")
+        if !updatedScope.isEmpty { applyScope(updatedScope) }
+        if updatedScope.count > 1 { registerScopeUndo(apply: nil, inverse: updatedScope) }
         search(selectNearest: false, debounce: 0)
         countLabel.stringValue = "Replaced \(edits.count)"
         needsLayout = true
+    }
+
+    // Like the carets, restore the ranges after the text on both undo and redo, but never
+    // bring back an old scope if the user has since started a different search in selection.
+    private func registerScopeUndo(apply: [NSRange]?, inverse: [NSRange]?) {
+        editor.document.undoManager.registerUndo(withTarget: editor.textView) { [weak self, scopeGeneration] _ in
+            guard let self, self.scopeGeneration == scopeGeneration else { return }
+            if let apply { self.applyScope(apply) }
+            self.registerScopeUndo(apply: inverse, inverse: apply)
+        }
     }
 }

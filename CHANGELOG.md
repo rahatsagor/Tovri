@@ -44,6 +44,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   If the previous backup is missing, Tovri skips the wait.
 - **Restoring a session keeps the right tab and split active** when an
   earlier file is missing or only unsaved work is reopened.
+- **Find in Selection keeps separate selections apart.** Repeating Replace
+  All, even after Undo and Redo, leaves the text between them untouched.
 
 ## [0.7.1] - 2026-11-24
 
