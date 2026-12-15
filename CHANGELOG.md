@@ -21,6 +21,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
   visible.
 - **Smart quotes and smart dashes** are available separately for plain
   text. Both are off by default.
+- **Import a VS Code color theme** from a local JSON or JSONC file, or
+  choose a variant from a VSIX package in Appearance → New Theme.
+  Review and adjust the colors before saving.
 
 ### Changed
 

@@ -112,6 +112,53 @@ final class EditorFeatureTests: XCTestCase {
         XCTAssertFalse(editor.textView.isAutomaticQuoteSubstitutionEnabled)
     }
 
+    func testVSIXReadsOnlyTheSelectedVariant() throws {
+        let root = try temporaryFolder()
+        let folder = root.appendingPathComponent("extension/themes")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let manifest = """
+        {"contributes":{"themes":[{"label":"Day","path":"./themes/day.json"},
+            {"label":"Night","path":"themes/night.json"},{"path":"../outside.json"},{"path":"themes/*.json"}]}}
+        """
+        try Data(manifest.utf8).write(to: root.appendingPathComponent("extension/package.json"))
+        try Data("not a theme".utf8).write(to: folder.appendingPathComponent("day.json"))
+        try Data(##"{"colors":{"editor.background":"#123","editor.selectionBackground":"#abc8","panel.border":null}}"##.utf8)
+            .write(to: folder.appendingPathComponent("night.json"))
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = root
+        zip.arguments = ["-qr", "test.vsix", "extension"]
+        try zip.run()
+        zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus, 0)
+        let variants = try VSCodeThemeFile.choices(at: root.appendingPathComponent("test.vsix"))
+        XCTAssertEqual(variants.map(\.label), ["Day", "Night"])
+        XCTAssertThrowsError(try XCTUnwrap(variants.first).definition())
+        let theme = try XCTUnwrap(variants.last).definition()
+        XCTAssertEqual(theme.name, "Night")
+        XCTAssertEqual(theme.selection, "#aabbcc88")
+    }
+
+    func testVSCodeThemeImport() throws {
+        let data = Data("""
+        {
+          // no type, infer from background
+          "colors": {"editor.background":"#111111","editor.selectionBackground":"#ff00ffaa"},
+          "tokenColors": [
+            {"scope":"string, keyword", "settings":{"foreground":"#aaa"}},
+            {"scope":["string.regexp","keyword.other.swift"], "settings":{"foreground":"#bbb"}},
+          ],
+        }
+        """.utf8)
+        let theme = try ThemeDefinition.vsCode(data, fallbackName: "Ink")
+        XCTAssertEqual(theme.name, "Ink")
+        XCTAssertTrue(theme.dark)
+        XCTAssertEqual(theme.selection, "#ff00ffaa")
+        XCTAssertEqual(theme.tokens[TokenKind.keyword.key], "#aaa")
+        XCTAssertEqual(theme.tokens[TokenKind.regex.key], "#bbb")
+        XCTAssertThrowsError(try ThemeDefinition.vsCode(Data("{}".utf8), fallbackName: "Bad"))
+    }
+
     private func file(_ name: String, _ text: String, in dir: URL) throws -> URL {
         let url = dir.appendingPathComponent(name)
         try text.write(to: url, atomically: true, encoding: .utf8)

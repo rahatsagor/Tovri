@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 private struct SettingsPane<Content: View>: View {
     let build: () -> Content
@@ -70,7 +71,8 @@ struct AppearanceSettings: View {
     @ObservedObject private var manager = ThemeManager.shared
     @State private var editing: ThemeEditorSession?
     @State private var deleting: String?
-    @State private var deleteError: String?
+    @State private var themeError: String?
+    @State private var importing = false
 
     private var themes: [Theme] { manager.themes }
     @State private var fonts: [String] = []
@@ -124,6 +126,36 @@ struct AppearanceSettings: View {
         }
     }
 
+    @MainActor private func importTheme() async {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json] + ["jsonc", "vsix"].compactMap { UTType(filenameExtension: $0) }
+        panel.message = "Choose a VS Code color theme (.json, .jsonc) or theme package (.vsix)."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importing = true
+        themeError = nil
+        defer { importing = false }
+        do {
+            let choices = try await Task.detached { try VSCodeThemeFile.choices(at: url) }.value
+            var index = 0
+            if choices.count > 1 {
+                let alert = NSAlert()
+                alert.messageText = "Choose a theme to preview"
+                let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
+                for (i, item) in choices.enumerated() { picker.addItem(withTitle: "\(i + 1). \(item.label)") }
+                alert.accessoryView = picker
+                alert.addButton(withTitle: "Preview")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn, choices.indices.contains(picker.indexOfSelectedItem) else { return }
+                index = picker.indexOfSelectedItem
+            }
+            let choice = choices[index]
+            let def = try await Task.detached { try choice.definition() }.value
+            editing = ThemeEditorSession(definition: def, originalName: nil)
+        } catch {
+            themeError = "Could not read this theme. Choose a standalone color theme with an editor background (up to 4 MB), or a VSIX containing one."
+        }
+    }
+
     private var customThemesSection: some View {
         Section {
             ForEach(manager.customThemes, id: \.name) { t in
@@ -145,19 +177,23 @@ struct AppearanceSettings: View {
             }
             LabeledContent {
                 Menu("New Theme…") {
+                    Button("Import VS Code Theme…") { Task { await importTheme() } }
+                    Divider()
                     Button("Copy of \(manager.current.name)") { editing = .copy(of: manager.current, among: themes) }
                     Divider()
                     ForEach(themes, id: \.name) { t in
                         Button(t.name) { editing = .copy(of: t, among: themes) }
                     }
                 }
+                .disabled(importing)
                 .fixedSize()
             } label: {
                 Text("Make your own theme")
                 Text("Start from any theme and change its colors. Open windows show your changes as you make them.")
             }
-            if let deleteError {
-                Text(deleteError).font(.callout).foregroundStyle(.red)
+            if importing { ProgressView("Reading theme…").controlSize(.small) }
+            if let themeError {
+                Text(themeError).font(.callout).foregroundStyle(.red)
             }
         } header: {
             Text("Custom Themes")
@@ -165,8 +201,8 @@ struct AppearanceSettings: View {
         .confirmationDialog("Delete the theme “\(deleting ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             presenting: deleting) { name in
             Button("Delete", role: .destructive) {
-                do { try manager.deleteCustomTheme(named: name); deleteError = nil }
-                catch { deleteError = "Tovri couldn't delete the theme. \(error.localizedDescription)" }
+                do { try manager.deleteCustomTheme(named: name); themeError = nil }
+                catch { themeError = "Tovri couldn't delete the theme. \(error.localizedDescription)" }
             }
         } message: { _ in
             Text("Windows using it switch to a built-in theme. This can't be undone.")

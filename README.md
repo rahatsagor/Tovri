@@ -185,6 +185,17 @@ Pinch in the editor to change the font size across windows. The text under
 the pointer stays in view as lines rewrap. Press **⌘0** to reset the size.
 You can turn off pinch zoom in Editor settings.
 
+## Importing a theme
+
+To try a VS Code color theme, choose **Settings → Appearance → New Theme →
+Import VS Code Theme**. Open a `.json` or `.jsonc` theme, or choose a
+variant from a local `.vsix` package. Tovri reads the package's theme list
+and the color file you choose, without installing or running the extension.
+Preview and adjust the colors before saving. The color file must be
+standalone, include `editor.background` and be no larger than 4 MB. Tovri
+maps common interface colors and syntax scopes; it doesn't follow theme
+includes or reproduce every VS Code scope.
+
 ## Requirements
 
 - A Mac with Apple silicon, running macOS 14 Sonoma or later.
