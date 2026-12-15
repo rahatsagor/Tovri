@@ -47,6 +47,24 @@ preferences, session, themes and history (`~/Library/Application Support/Tovri D
 It doesn't register file types or URL handlers, bundle the command-line
 launcher or check for updates. Edits to files you open still affect those files.
 
+After signing, `make dev` runs the staged executable with `--verify-dev-build`.
+This checks the development identity, update configuration and icon before
+replacing the previous build. It exits before creating an application or
+restoring documents. The first process launch happens during the local
+build, so measure cold process startup separately from first window opening.
+Production builds skip this step. Running this check on a release builder
+cannot warm a customer's Mac.
+
+For production startup measurements, start the clock before launching a
+freshly signed executable. With `TOVRI_PERF=1`, compare `entered main`
+with `launch ready editorFocused=true` for an empty window. For large
+restores, use `restore input focused=true` for early typing and
+`restored editor focused=true` for the full editor. Focus is a proxy for
+input readiness. Measure actual keystroke handling separately. Report first
+and repeat launches separately, with the same document and memory sampling
+interval. A fresh preferences directory alone does not reset process launch
+costs.
+
 Debug builds and builds without an update key never check for updates, so a
 copy you built can't replace itself with a release.
 

@@ -199,6 +199,13 @@ sign --options runtime "$APP/Contents/Frameworks/Sparkle.framework"
 sign --options runtime --entitlements "$ROOT/Resources/Tovri.entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
 
+# Exercise the signed executable before publishing the local build. This
+# pays the first process startup cost without opening a window or session.
+if [[ "$APP_NAME" == "Tovri Dev" ]]; then
+    echo "==> Checking signed development executable"
+    "$EXECUTABLE" --verify-dev-build
+fi
+
 rm -rf "$OUT/$APP_NAME.app"
 mv "$APP" "$OUT/$APP_NAME.app"
 APP="$OUT/$APP_NAME.app"
