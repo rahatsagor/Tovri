@@ -2578,7 +2578,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
             for t in g.tabs where !t.document.isTransient {
                 let d = t.document
                 if !includeUnsaved && (d.url == nil || d.isNewFile) { continue }
-                if includeUnsaved && !hotExit && d.isDirty, let original = d.recoveryTab {
+                if includeUnsaved && !hotExit && d.isDirty, let reference = d.recoveryReference {
+                    var original = reference.committed
+                    original.recovery = .retain(reference)
                     if t === g.activeTab { selected = tabs.count }
                     tabs.append(original)
                     continue
@@ -2609,9 +2611,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                     ts.diskFingerprint = d.lastReadDiskFingerprint
                     // Throttled large-buffer saves reuse an earlier written buffer; record its actual version.
                     if let src = SessionStore.backupSource(ofBufferNamed: buffer) { ts.editVersion = src.version }
-                    // A new hot-exit snapshot supersedes the one we reopened. The
-                    // original file can be collected once this snapshot commits.
-                    if d.recoveryTab != nil { d.recoveryTab = ts }
+                    if let reference = d.recoveryReference { ts.recovery = .replace(reference) }
                 }
                 if t === g.activeTab { selected = tabs.count }
                 tabs.append(ts)

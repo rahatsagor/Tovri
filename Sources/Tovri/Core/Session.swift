@@ -1,5 +1,26 @@
 import AppKit
 
+/// One recovery lifetime. Only the serial session writer advances it, after
+/// publishing the manifest. A saved/discarded document drops its reference.
+final class RecoveryReference {
+    private let lock = NSLock()
+    private var tab: TabSession
+
+    init(_ tab: TabSession) {
+        self.tab = tab
+        self.tab.recovery = nil
+    }
+
+    var committed: TabSession { lock.withLock { tab } }
+
+    fileprivate func commit(_ replacement: TabSession) {
+        lock.withLock {
+            tab = replacement
+            tab.recovery = nil
+        }
+    }
+}
+
 struct TabSession: Codable {
     var path: String?
     var untitledName: String?
@@ -27,6 +48,19 @@ struct TabSession: Codable {
     var encodingDetected: Bool? = nil
     /// Bookmarked lines, counted from 0.
     var bookmarks: [Int]? = nil
+
+    // Runtime only: queued snapshots can outlive the document that created them.
+    enum Recovery {
+        case replace(RecoveryReference)
+        case retain(RecoveryReference)
+    }
+    var recovery: Recovery?
+
+    private enum CodingKeys: String, CodingKey {
+        case path, untitledName, buffer, selection, selectionLength, scrollX, scrollY, readingAnchor, anchorOffset
+        case language, encoding, lineEnding, isNewFile, diskStamp, diskFingerprint, documentID, editVersion
+        case encodingDetected, bookmarks
+    }
 
     var backupSource: Document.BackupSource? {
         if let id = documentID.flatMap(UUID.init(uuidString:)), let editVersion {
@@ -136,6 +170,26 @@ final class SessionStore {
         }
     }
 
+    private static func isRegularBuffer(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+    }
+
+    private func collectBuffers(in dir: URL, keeping keep: Set<String>, pass: Int) {
+        let fm = FileManager.default
+        let existing = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        writtenLock.lock()
+        defer { writtenLock.unlock() }
+        guard generation == pass else { return }
+        for name in existing where !keep.contains(name) && ownedBuffers.contains(name) {
+            let url = dir.appendingPathComponent(name)
+            // A directory substituted for a buffer must never be removed recursively.
+            if Self.isRegularBuffer(url), unlink(url.path) == 0 { ownedBuffers.remove(name) }
+        }
+        writtenVersions = writtenVersions.filter { keep.contains($0.value.name) }
+        lastLargeWrite = lastLargeWrite.filter { writtenVersions[$0.key] != nil }
+    }
+
     /// Returns the buffer file name that holds `doc`'s contents, queueing a write if it changed.
     func bufferName(for doc: Document) -> String? {
         writtenLock.lock()
@@ -143,7 +197,7 @@ final class SessionStore {
         let inFlight = inFlightBuffers[doc.id]
         writtenLock.unlock()
         let available = written.flatMap { buffer in
-            FileManager.default.fileExists(atPath: bufferDirectory.appendingPathComponent(buffer.name).path) ? buffer : nil
+            Self.isRegularBuffer(bufferDirectory.appendingPathComponent(buffer.name)) ? buffer : nil
         }
         if let available, available.version == doc.editVersion { return available.name }
         // A new version must not overwrite a buffer referenced by the last committed session.
@@ -247,18 +301,10 @@ final class SessionStore {
         guard restore || hotExit || !windows.isEmpty || !deferredWindows.isEmpty else {
             pendingWrites = [:]
             let purge = { [self] () -> Result<Void, Error> in
-                let fm = FileManager.default
-                try? fm.removeItem(at: file)
-                let existing = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
-                writtenLock.lock()
-                if generation == pass {
-                    for f in existing where ownedBuffers.contains(f) {
-                        if (try? fm.removeItem(at: dir.appendingPathComponent(f))) != nil { ownedBuffers.remove(f) }
-                    }
-                    writtenVersions.removeAll()
-                    lastLargeWrite.removeAll()
+                if unlink(file.path) != 0 && errno != ENOENT {
+                    return .failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))
                 }
-                writtenLock.unlock()
+                collectBuffers(in: dir, keeping: [], pass: pass)
                 return .success(())
             }
             if synchronously { return queue.sync(execute: purge) }
@@ -273,25 +319,38 @@ final class SessionStore {
                 self.saveNow(synchronously: false)
             }
         }
-        // Keep every reference, even if an old backup is temporarily unavailable.
-        // Live tabs and newly queued writes must still have a backup before committing.
-        let active = Set(windows.lazy.filter { !$0.isRecoverySnapshot }.flatMap(\.bufferNames))
-        let held = Set(windows.lazy.filter(\.isRecoverySnapshot).flatMap(\.bufferNames))
-        writtenLock.lock()
-        let unconfirmed = held.subtracting(ownedBuffers)
-        writtenLock.unlock()
-        let required = active.union(unconfirmed)
-        let keep = active.union(held).union(deferredWindows.lazy.flatMap(\.bufferNames))
-        let session = AppSession(windows: windows + deferredWindows)
-        let data: Data
-        do { data = try JSONEncoder().encode(session) } catch { return .failure(error) }
-        let writes = pendingWrites.values.filter { keep.contains($0.name) }
+        let snapshot = AppSession(windows: windows + deferredWindows)
+        let requested = Set(snapshot.windows.lazy.flatMap(\.bufferNames))
+        let writes = pendingWrites.values.filter { requested.contains($0.name) }
         pendingWrites = [:]
         writtenLock.lock()
         for write in writes { inFlightBuffers[write.documentID] = write.name }
         writtenLock.unlock()
         let work = { [self] () -> Result<Void, Error> in
             let result = Result {
+                // Resolve retained tabs here, not on the main thread: a replacement
+                // queued before a preference change may have succeeded or failed.
+                var session = snapshot
+                var replacements: [(RecoveryReference, TabSession)] = []
+                for (wi, window) in snapshot.windows.enumerated() {
+                    for (gi, group) in window.groups.enumerated() {
+                        for (ti, tab) in group.tabs.enumerated() {
+                            switch tab.recovery {
+                            case .retain(let reference):
+                                session.windows[wi].groups[gi].tabs[ti] = reference.committed
+                            case .replace(let reference):
+                                replacements.append((reference, tab))
+                            case nil: break
+                            }
+                        }
+                    }
+                }
+                let active = Set(session.windows.lazy.filter { !$0.isRecoverySnapshot }.flatMap(\.bufferNames))
+                let held = Set(session.windows.lazy.filter(\.isRecoverySnapshot).flatMap(\.bufferNames))
+                let unconfirmed = writtenLock.withLock { held.subtracting(ownedBuffers) }
+                let required = active.union(unconfirmed)
+                let keep = active.union(held)
+                let data = try JSONEncoder().encode(session)
                 let fm = FileManager.default
                 // Unsaved buffers can hold secrets, so only this user may read them.
                 let privateFolder: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
@@ -310,23 +369,15 @@ final class SessionStore {
                 // Closed-window snapshots can reference buffers without queueing new writes.
                 for name in required {
                     let buffer = dir.appendingPathComponent(name)
-                    guard fm.fileExists(atPath: buffer.path) else {
+                    guard Self.isRegularBuffer(buffer) else {
                         throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: buffer.path])
                     }
                 }
                 try data.write(to: file, options: .atomic)
+                for (reference, tab) in replacements { reference.commit(tab) }
                 try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
                 // Only collect unreferenced backups after the new manifest is on disk.
-                let existing = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
-                writtenLock.lock()
-                if generation == pass {
-                    for f in existing where !keep.contains(f) && ownedBuffers.contains(f) {
-                        if (try? fm.removeItem(at: dir.appendingPathComponent(f))) != nil { ownedBuffers.remove(f) }
-                    }
-                    writtenVersions = writtenVersions.filter { keep.contains($0.value.name) }
-                    lastLargeWrite = lastLargeWrite.filter { writtenVersions[$0.key] != nil }
-                }
-                writtenLock.unlock()
+                collectBuffers(in: dir, keeping: keep, pass: pass)
             }
             if case .failure = result {
                 writtenLock.lock()

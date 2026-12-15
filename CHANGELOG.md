@@ -66,6 +66,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Turning off Hot Exit and session restoration no longer deletes unsaved
   drafts from closed windows. Use File → Reopen Closed Window to recover
   them, even after restarting Tovri.
+- If a replacement backup or session file fails to save, Tovri keeps the
+  last committed draft even if you turn off Hot Exit while saves are queued.
 - Tovri remembers missing backups for files and untitled drafts across
   launches without blocking backups of new work. When a backup returns,
   retry from File → Reopen Closed Window. If the file has unsaved edits,

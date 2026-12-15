@@ -282,6 +282,42 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.sessionFile), manifest)
     }
 
+    func testDirectoryCannotSatisfyARequiredBackup() throws {
+        let doc = Document()
+        doc.restoreBuffer("only copy")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        let original = try savedBuffer()
+        var window = try XCTUnwrap(store.load()?.windows.first)
+        window.groups[0].tabs[0].buffer = "blocked.txt"
+        let blocked = store.bufferDirectory.appendingPathComponent("blocked.txt")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        store.stateProvider = { [window] }
+        XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+        XCTAssertEqual(try savedBuffer(), original)
+        XCTAssertEqual(try String(contentsOf: original, encoding: .utf8), "only copy")
+    }
+
+    func testFailedManifestPurgeKeepsBackupsAndNeverRemovesDirectories() throws {
+        let doc = Document()
+        doc.restoreBuffer("original")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        let backup = try savedBuffer()
+        let file = store.sessionFile
+        let away = directory.appendingPathComponent("previous.json")
+        try FileManager.default.moveItem(at: file, to: away)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        let marker = file.appendingPathComponent("not a session")
+        try Data([1]).write(to: marker)
+        store.stateProvider = { [] }
+        AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+        AppRuntime.defaults.set(false, forKey: Settings.Key.restoreSession)
+        XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+        XCTAssertEqual(try Data(contentsOf: marker), Data([1]))
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "original")
+    }
+
     func testClosedWindowCannotPublishAnUnwrittenBackup() throws {
         let doc = Document()
         doc.restoreBuffer("previous work")

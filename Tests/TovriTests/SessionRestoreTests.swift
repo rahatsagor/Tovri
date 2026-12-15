@@ -455,6 +455,103 @@ final class SessionRestoreTests: XCTestCase {
         }
     }
 
+    private func withRecoveredDraft(_ body: (MainWindowController, Document, URL) throws -> Void) throws {
+        try quitAndRelaunch(before: { c in
+            c.newTab(nil)
+            append("original", to: try XCTUnwrap(c.activeDocument))
+        }, after: { c in
+            let doc = try XCTUnwrap(c.activeDocument)
+            let name = try XCTUnwrap(store.load()?.windows.first?.bufferNames.first)
+            let backup = store.bufferDirectory.appendingPathComponent(name)
+            store.stateProvider = { [c.sessionState()] }
+            try body(c, doc, backup)
+        })
+    }
+
+    private func disablePersistence() {
+        AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+        AppRuntime.defaults.set(false, forKey: Settings.Key.restoreSession)
+    }
+
+    private func checkRecovery(_ expected: String, backup: URL) throws {
+        let saved = try XCTUnwrap(store.load())
+        XCTAssertEqual(saved.windows.flatMap(\.bufferNames), [backup.lastPathComponent])
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), expected)
+        XCTAssertTrue(store.windowsForLaunch(saved.windows, hold: false).isEmpty)
+        let retry = MainWindowController()
+        defer { close(retry) }
+        retry.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+        XCTAssertEqual(retry.activeDocument?.string as String?, expected)
+    }
+
+    func testFailedReplacementThenDisableWithObstruction() throws {
+        try checkReplacementFailure(removeObstruction: false)
+    }
+
+    func testFailedReplacementThenDisableAfterRemovingObstruction() throws {
+        try checkReplacementFailure(removeObstruction: true)
+    }
+
+    private func checkReplacementFailure(removeObstruction: Bool) throws {
+        try withRecoveredDraft { _, doc, backup in
+            append(" updated", to: doc)
+            let blocked = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(store.bufferName(for: doc)))
+            try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+            try Data([1]).write(to: blocked.appendingPathComponent("block"))
+            try store.saveNow(synchronously: false).get()
+            store.queue.sync {}
+            XCTAssertEqual(store.load()?.windows.first?.bufferNames, [backup.lastPathComponent])
+            XCTAssertEqual(doc.recoveryTab?.buffer, backup.lastPathComponent)
+            if removeObstruction { try FileManager.default.removeItem(at: blocked) }
+            disablePersistence()
+            try store.saveNow(synchronously: true).get()
+            try checkRecovery("original", backup: backup)
+        }
+    }
+
+    func testWrittenReplacementDoesNotAdvanceRecoveryOnManifestFailure() throws {
+        try withRecoveredDraft { _, doc, backup in
+            append(" updated", to: doc)
+            let candidate = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(store.bufferName(for: doc)))
+            let support = store.directory
+            defer { store.directory = support }
+            store.directory = try file("not-a-directory", Data([1]))
+            XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+            store.directory = support
+            XCTAssertEqual(try String(contentsOf: candidate, encoding: .utf8), "original updated")
+            XCTAssertEqual(doc.recoveryTab?.buffer, backup.lastPathComponent)
+            disablePersistence()
+            try store.saveNow(synchronously: true).get()
+            try checkRecovery("original", backup: backup)
+        }
+    }
+
+    func testQueuedPreferenceChangeUsesLastSuccessfulReplacement() throws {
+        try withRecoveredDraft { _, doc, backup in
+            store.queue.suspend()
+            let committed: URL
+            do {
+                defer { store.queue.resume() }
+                append(" first", to: doc)
+                try store.saveNow(synchronously: false).get()
+                append(" second", to: doc)
+                committed = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(store.bufferName(for: doc)))
+                try store.saveNow(synchronously: false).get()
+                append(" failed", to: doc)
+                let blocked = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(store.bufferName(for: doc)))
+                try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+                try Data([1]).write(to: blocked.appendingPathComponent("block"))
+                try store.saveNow(synchronously: false).get()
+                XCTAssertEqual(doc.recoveryTab?.buffer, backup.lastPathComponent)
+                disablePersistence()
+                try store.saveNow(synchronously: false).get()
+            }
+            store.queue.sync {}
+            XCTAssertEqual(doc.recoveryTab?.buffer, committed.lastPathComponent)
+            try checkRecovery("original first second", backup: committed)
+        }
+    }
+
     func testBackupMissingOnlyDuringInitialRestoreSurvivesCleanup() throws {
         let url = try file("story.txt", Data("on disk".utf8))
         let away = directory.appendingPathComponent("away")

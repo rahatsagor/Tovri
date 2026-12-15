@@ -482,7 +482,11 @@ final class Document: NSObject, NSTextStorageDelegate {
 
     /// The original draft remains recoverable while a reopened document awaits
     /// Save or Don't Save, even when new hot-exit backups are disabled.
-    var recoveryTab: TabSession?
+    private(set) var recoveryReference: RecoveryReference?
+    var recoveryTab: TabSession? {
+        get { recoveryReference?.committed }
+        set { recoveryReference = newValue.map(RecoveryReference.init) }
+    }
 
     /// Remembers which buffer a restored tab showed, so an older backup of it isn't applied on top.
     func noteSessionSource(_ source: BackupSource) {
