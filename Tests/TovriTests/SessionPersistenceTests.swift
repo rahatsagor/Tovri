@@ -253,6 +253,26 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8).prefix(10), "last edit\n")
     }
 
+    func testAutosaveRepairsTruncatedLargeBackupWithoutRewritingUnchangedText() throws {
+        let doc = Document()
+        let text = String(repeating: "large buffer\n", count: 334_000)
+        doc.restoreBuffer(text)
+        bind(doc)
+        store.nowProvider = { 1000 }
+        try store.saveNow(synchronously: false).get()
+        store.queue.sync {}
+        let backup = try savedBuffer()
+        let stamp = try XCTUnwrap(DiskStamp(backup))
+        try store.saveNow(synchronously: false).get()
+        store.queue.sync {}
+        XCTAssertEqual(DiskStamp(backup), stamp)
+
+        try Data("partial".utf8).write(to: backup)
+        try store.saveNow(synchronously: false).get()
+        store.queue.sync {}
+        XCTAssertEqual(try Data(contentsOf: savedBuffer()), Data(text.utf8))
+    }
+
     func testLargeBufferDoesNotWaitWhenThePreviousBackupIsGone() throws {
         let doc = Document()
         doc.restoreBuffer(String(repeating: "large buffer\n", count: 334_000))

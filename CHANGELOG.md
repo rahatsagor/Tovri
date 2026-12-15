@@ -68,6 +68,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   them, even after restarting Tovri.
 - If a replacement backup or session file fails to save, Tovri keeps the
   last committed draft even if you turn off Hot Exit while saves are queued.
+- Tovri rewrites truncated or externally changed backups from the open
+  document before reusing them, even if you haven't edited the text again.
 - A missing backup no longer blocks saving other tabs in the same window
   when Hot Exit is off. Tovri remembers missing backups across launches.
   When a backup returns, retry from File → Reopen Closed Window. If the

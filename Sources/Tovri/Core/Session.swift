@@ -120,6 +120,22 @@ final class SessionStore {
     private struct WrittenBuffer {
         let version: Int
         let name: String
+        let stamp: BufferStamp
+    }
+    /// Include ctime so an in-place edit with a restored modification date
+    /// still invalidates the cache. Unchanged autosaves need only lstat.
+    private struct BufferStamp: Equatable {
+        let file: DiskStamp
+        let changeSeconds: Int
+        let changeNanoseconds: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+            file = DiskStamp(info: info)
+            changeSeconds = info.st_ctimespec.tv_sec
+            changeNanoseconds = info.st_ctimespec.tv_nsec
+        }
     }
     private let writtenLock = NSLock()
     private var writtenVersions: [UUID: WrittenBuffer] = [:]
@@ -172,11 +188,6 @@ final class SessionStore {
         }
     }
 
-    private static func isRegularBuffer(_ url: URL) -> Bool {
-        var info = stat()
-        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
-    }
-
     private func collectBuffers(in dir: URL, keeping keep: Set<String>, pass: Int) {
         let fm = FileManager.default
         let existing = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
@@ -186,7 +197,7 @@ final class SessionStore {
         for name in existing where !keep.contains(name) && ownedBuffers.contains(name) {
             let url = dir.appendingPathComponent(name)
             // A directory substituted for a buffer must never be removed recursively.
-            if Self.isRegularBuffer(url), unlink(url.path) == 0 { ownedBuffers.remove(name) }
+            if BufferStamp(url) != nil, unlink(url.path) == 0 { ownedBuffers.remove(name) }
         }
         writtenVersions = writtenVersions.filter { keep.contains($0.value.name) }
         lastLargeWrite = lastLargeWrite.filter { writtenVersions[$0.key] != nil }
@@ -199,7 +210,7 @@ final class SessionStore {
         let inFlight = inFlightBuffers[doc.id]
         writtenLock.unlock()
         let available = written.flatMap { buffer in
-            Self.isRegularBuffer(bufferDirectory.appendingPathComponent(buffer.name)) ? buffer : nil
+            BufferStamp(bufferDirectory.appendingPathComponent(buffer.name)) == buffer.stamp ? buffer : nil
         }
         if let available, available.version == doc.editVersion { return available.name }
         // A new version must not overwrite a buffer referenced by the last committed session.
@@ -372,18 +383,29 @@ final class SessionStore {
                 for folder in [dir, file.deletingLastPathComponent()] { try? fm.setAttributes(privateFolder, ofItemAtPath: folder.path) }
                 for write in writes {
                     let url = dir.appendingPathComponent(write.name)
-                    try (write.text as String).write(to: url, atomically: true, encoding: .utf8)
+                    let bytes = Data((write.text as String).utf8)
+                    try bytes.write(to: url, options: .atomic)
                     try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                    guard let stamp = BufferStamp(url), stamp.file.size == bytes.count else {
+                        throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
+                    }
                     writtenLock.lock()
-                    writtenVersions[write.documentID] = WrittenBuffer(version: write.version, name: write.name)
+                    writtenVersions[write.documentID] = WrittenBuffer(version: write.version, name: write.name, stamp: stamp)
                     if inFlightBuffers[write.documentID] == write.name { inFlightBuffers.removeValue(forKey: write.documentID) }
                     ownedBuffers.insert(write.name)
                     writtenLock.unlock()
                 }
+                // A cached file may have changed after the main thread took the
+                // snapshot. Abort rather than supersede the last good manifest.
+                let written = writtenLock.withLock { writtenVersions }
                 for name in plan.required {
                     let buffer = dir.appendingPathComponent(name)
-                    guard Self.isRegularBuffer(buffer) else {
+                    guard let current = BufferStamp(buffer) else {
                         throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: buffer.path])
+                    }
+                    if let source = Self.backupSource(ofBufferNamed: name),
+                       let expected = written[source.id], expected.name == name, current != expected.stamp {
+                        throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: buffer.path])
                     }
                 }
                 try data.write(to: file, options: .atomic)

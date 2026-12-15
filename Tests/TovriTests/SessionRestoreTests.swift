@@ -484,6 +484,70 @@ final class SessionRestoreTests: XCTestCase {
         XCTAssertEqual(retry.activeDocument?.string as String?, expected)
     }
 
+    func testDamagedLiveBackupIsRepairedBeforeQuit() throws {
+        let text = "live draft \u{1F4DA}"
+        try quitAndRelaunch(before: { c in
+            c.newTab(nil)
+            let doc = try XCTUnwrap(c.activeDocument)
+            append(text, to: doc)
+            store.stateProvider = { [c.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+            let name = try XCTUnwrap(store.load()?.windows.first?.bufferNames.first)
+            let backup = store.bufferDirectory.appendingPathComponent(name)
+            for damaged in [Data(), Data("live".utf8), Data("lost draft \u{1F4DA}".utf8)] {
+                try damaged.write(to: backup)
+                XCTAssertEqual(doc.string as String, text)
+                try store.saveNow(synchronously: true).get()
+                XCTAssertEqual(try Data(contentsOf: backup), Data(text.utf8))
+            }
+        }, after: { c in
+            XCTAssertEqual(c.activeDocument?.string as String?, text)
+        })
+    }
+
+    func testTruncatedCandidateAfterManifestFailureIsRepairedBeforeCommit() throws {
+        try withRecoveredDraft { _, doc, backup in
+            append(" updated", to: doc)
+            let candidate = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(store.bufferName(for: doc)))
+            let support = store.directory
+            defer { store.directory = support }
+            store.directory = try file("blocked", Data([1]))
+            XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+            store.directory = support
+            XCTAssertEqual(try Data(contentsOf: candidate), Data("original updated".utf8))
+            try Data().write(to: candidate)
+            XCTAssertEqual(try Data(contentsOf: backup), Data("original".utf8))
+            try store.saveNow(synchronously: true).get()
+            XCTAssertEqual(try Data(contentsOf: candidate), Data("original updated".utf8))
+            let retry = MainWindowController()
+            defer { close(retry) }
+            retry.restore(try XCTUnwrap(store.load()?.windows.first))
+            XCTAssertEqual(retry.activeDocument?.string as String?, "original updated")
+        }
+    }
+
+    func testCorruptionAfterSnapshotCannotSupersedeCommittedDraft() throws {
+        try withRecoveredDraft { _, doc, backup in
+            append(" updated", to: doc)
+            let candidate = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(store.bufferName(for: doc)))
+            let support = store.directory
+            defer { store.directory = support }
+            store.directory = try file("blocked", Data([1]))
+            XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+            store.directory = support
+            store.queue.suspend()
+            do {
+                defer { store.queue.resume() }
+                try store.saveNow(synchronously: false).get()
+                try Data("original altered".utf8).write(to: candidate)
+            }
+            store.queue.sync {}
+            XCTAssertEqual(store.load()?.windows.first?.bufferNames, [backup.lastPathComponent])
+            XCTAssertEqual(try Data(contentsOf: backup), Data("original".utf8))
+            XCTAssertEqual(doc.recoveryTab?.buffer, backup.lastPathComponent)
+        }
+    }
+
     func testFailedReplacementThenDisableWithObstruction() throws {
         try checkReplacementFailure(removeObstruction: false)
     }
