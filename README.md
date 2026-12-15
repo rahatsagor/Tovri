@@ -13,11 +13,7 @@
 </div>
 
 <p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/tovri-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/tovri-light.png">
-  <img src="docs/images/tovri-dark.png" width="100%" alt="Tovri editing Trail.swift with a project sidebar, three open tabs, syntax highlighting, and a minimap">
-</picture>
+  <img src="docs/images/tovri-glass.png" width="100%" alt="Tovri Dark showing a TypeScript project with a translucent editor, Git change markers, and a minimap">
 </p>
 
 Jump to a function and see what changed since the last commit. Open a long draft and pick up where you left off, even after the text rewraps. Tovri uses the macOS text system and keeps your work on your Mac. No account or telemetry.
