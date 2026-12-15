@@ -47,7 +47,7 @@ the Git installed on your Mac. Install it with `xcode-select --install` or
 `brew install git` if needed.
 
 Choose **Tovri → Make Tovri the Default Editor…** to open source code,
-configuration files, and plain text in Tovri. HTML, SVG, CSV, and property
+configuration files, and plain text (178 extensions) in Tovri. HTML, SVG, CSV, and property
 lists keep their current apps. To change one file type, use **Get Info**
 in Finder. **Settings → Files** shows which types already open in Tovri.
 
@@ -73,6 +73,7 @@ paragraphs. A growing log can follow new lines as they arrive. When reopening
 a very long paragraph, you can start typing at the saved caret while the
 full editor loads.
 
+**Colors for 128 languages** help distinguish comments, strings, and keywords.
 Use multiple cursors for repeated edits, select columns, fold code, or split
 the window to keep two files in view. Format or minify JSON while preserving
 key order. Tovri keeps the file's encoding, line endings, and permissions when saving.
@@ -94,7 +95,7 @@ plain text and stay off in code and Markdown.
 
 Pinch to zoom around the pointer. **⌘0** resets the font size.
 
-Choose from 15 themes or follow the system appearance. To import a VS Code
+Choose from 15 themes that can follow the system appearance. To import a VS Code
 theme, open **Settings → Appearance → New Theme → Import VS Code Theme**.
 Choose a local `.json` or `.jsonc` file, or pick a theme from a `.vsix`
 package. Tovri reads the colors without installing the extension.
