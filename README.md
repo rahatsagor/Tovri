@@ -196,6 +196,11 @@ standalone, include `editor.background` and be no larger than 4 MB. Tovri
 maps common interface colors and syntax scopes; it doesn't follow theme
 includes or reproduce every VS Code scope.
 
+## What does Tovri mean?
+
+Tovri (pronounced **TOV-ree**) is a coined name, not an acronym. We wanted
+something short, light and easy to remember, like the editor itself.
+
 ## Requirements
 
 - A Mac with Apple silicon, running macOS 14 Sonoma or later.
