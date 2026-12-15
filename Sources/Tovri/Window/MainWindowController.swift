@@ -2663,8 +2663,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                 var recoveredText: String?
                 if let b = t.buffer {
                     let backup = SessionStore.shared.bufferDirectory.appendingPathComponent(b)
+                    // Even a missing file can return. Open the fallback, but keep the original tab for retry.
                     do { recoveredText = try String(contentsOf: backup, encoding: .utf8) }
-                    catch CocoaError.fileReadNoSuchFile where s.deferred != true { /* Fall back to the file on disk. */ }
                     catch { unreadable.append(t) }
                 }
                 if let text = recoveredText {

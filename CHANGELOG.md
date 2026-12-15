@@ -63,9 +63,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Starting a selection clears the previous line highlight. Deleting a
   selection now uses the same undoable edit as deleting multiple selections.
-- A missing recovery buffer no longer blocks backups of new work. Retry a
-  failed recovery without closing the file first. If the file has unsaved
-  edits, Tovri opens the recovered text as a separate copy.
+- Tovri remembers missing backups for files and untitled drafts across
+  launches without blocking backups of new work. When a backup returns,
+  retry from File → Reopen Closed Window. If the file has unsaved edits,
+  Tovri opens the recovered text as a separate copy.
 - Tovri keeps a copy of a damaged session file before saving a new one.
 - **Large files get a backup even after you stop typing.** If the last edit
   came too soon after a backup, Tovri now backs it up when the wait ends.

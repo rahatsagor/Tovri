@@ -52,11 +52,12 @@ struct WindowSession: Codable {
     var fullScreen: Bool
     /// Closed with the close button and kept only so it can be reopened.
     var closed: Bool? = nil
-    /// Held back after an interrupted restore until explicitly reopened.
+    /// Held for manual recovery after a skipped restore or a failed backup read.
     var deferred: Bool? = nil
 
     /// Hot exit stores a buffer only for edits that aren't saved to disk.
     var hasUnsavedChanges: Bool { groups.contains { $0.tabs.contains { $0.buffer != nil } } }
+    var bufferNames: [String] { groups.flatMap { $0.tabs.compactMap(\.buffer) } }
 }
 
 struct AppSession: Codable {
@@ -269,28 +270,15 @@ final class SessionStore {
         if !Settings.shared.restoreSession && Settings.shared.hotExit {
             windows = SessionStore.hotExitOnlyWindows(from: windows)
         }
-        let fm = FileManager.default
-        let pendingNames = Set(pendingWrites.keys)
+        // Keep every reference, even if an old backup is temporarily unavailable.
+        // Live tabs and newly queued writes must still have a backup before committing.
+        let active = Set(windows.lazy.filter { $0.closed != true }.flatMap(\.bufferNames))
+        let closed = Set(windows.lazy.filter { $0.closed == true }.flatMap(\.bufferNames))
         writtenLock.lock()
-        let inFlightNames = Set(inFlightBuffers.values)
+        let unconfirmed = closed.subtracting(ownedBuffers)
         writtenLock.unlock()
-        for wi in windows.indices where windows[wi].closed == true {
-            for gi in windows[wi].groups.indices {
-                for ti in windows[wi].groups[gi].tabs.indices {
-                    if let buf = windows[wi].groups[gi].tabs[ti].buffer,
-                       !pendingNames.contains(buf),
-                       !inFlightNames.contains(buf),
-                       !fm.fileExists(atPath: dir.appendingPathComponent(buf).path) {
-                        windows[wi].groups[gi].tabs[ti].buffer = nil
-                    }
-                }
-            }
-        }
-        // A deferred backup may be temporarily unavailable. Keep its name for retry
-        // and garbage collection without making new saves depend on it.
-        let required = Set(windows.flatMap { $0.groups.flatMap { $0.tabs.compactMap(\.buffer) } })
-        let held = deferredWindows.flatMap { $0.groups.flatMap { $0.tabs.compactMap(\.buffer) } }
-        let keep = held.isEmpty ? required : required.union(held)
+        let required = active.union(unconfirmed)
+        let keep = active.union(closed).union(deferredWindows.lazy.flatMap(\.bufferNames))
         let session = AppSession(windows: windows + deferredWindows)
         let data: Data
         do { data = try JSONEncoder().encode(session) } catch { return .failure(error) }
@@ -325,7 +313,7 @@ final class SessionStore {
                 }
                 try data.write(to: file, options: .atomic)
                 try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
-                // Garbage collection is safe only after the manifest and all its buffers exist.
+                // Only collect unreferenced backups after the new manifest is on disk.
                 let existing = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
                 writtenLock.lock()
                 if generation == pass {
@@ -365,7 +353,7 @@ final class SessionStore {
             return nil
         }
         writtenLock.lock()
-        ownedBuffers.formUnion(session.windows.flatMap { w in w.groups.flatMap { g in g.tabs.compactMap { $0.buffer } } })
+        ownedBuffers.formUnion(session.windows.lazy.flatMap(\.bufferNames))
         writtenLock.unlock()
         return session
     }

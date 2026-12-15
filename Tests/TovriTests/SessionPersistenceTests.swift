@@ -217,15 +217,55 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8).prefix(4), "new\n")
     }
 
-    func testClosedWindowSnapshotCannotCommitWithAMissingBuffer() throws {
+    func testClosedWindowRetainsMissingBackupAlongsideNewWork() throws {
         let doc = Document()
         doc.restoreBuffer("closed-window work")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        var closed = try XCTUnwrap(store.load()?.windows.first)
+        closed.closed = true
+        let backup = try savedBuffer()
+        let away = directory.appendingPathComponent("away")
+        try FileManager.default.moveItem(at: backup, to: away)
+
+        let fresh = Document()
+        fresh.restoreBuffer("new work")
+        bind(fresh)
+        let open = try XCTUnwrap(store.stateProvider)
+        store.stateProvider = { open() + [closed] }
+        try store.saveNow(synchronously: true).get()
+        XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8), "new work")
+        let saved = try XCTUnwrap(store.load()?.windows.last)
+        XCTAssertEqual(saved.groups.first?.tabs.first?.buffer, backup.lastPathComponent)
+        try FileManager.default.moveItem(at: away, to: backup)
+        store.stateProvider = { open() + [saved] }
+        try store.saveNow(synchronously: true).get()
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "closed-window work")
+    }
+
+    func testOpenWindowSnapshotCannotCommitWithAMissingBuffer() throws {
+        let doc = Document()
+        doc.restoreBuffer("open-window work")
         bind(doc)
         try store.saveNow(synchronously: true).get()
         let saved = try XCTUnwrap(store.load())
         let manifest = try Data(contentsOf: store.sessionFile)
         try FileManager.default.removeItem(at: savedBuffer())
         store.stateProvider = { saved.windows }
+        XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
+        XCTAssertEqual(try Data(contentsOf: store.sessionFile), manifest)
+    }
+
+    func testClosedWindowCannotPublishAnUnwrittenBackup() throws {
+        let doc = Document()
+        doc.restoreBuffer("previous work")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        let manifest = try Data(contentsOf: store.sessionFile)
+        var closed = try XCTUnwrap(store.load()?.windows.first)
+        closed.closed = true
+        closed.groups[0].tabs[0].buffer = "never-written.txt"
+        store.stateProvider = { [closed] }
         XCTAssertThrowsError(try store.saveNow(synchronously: true).get())
         XCTAssertEqual(try Data(contentsOf: store.sessionFile), manifest)
     }

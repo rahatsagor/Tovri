@@ -9,6 +9,7 @@ final class SessionRestoreTests: XCTestCase {
     private var oldDirectory: URL!
     private var oldBufferDirectory: URL!
     private var oldProvider: (() -> [WindowSession])?
+    private var oldDeferredWindows: [WindowSession] = []
     private var oldHotExit: Any?
     private var oldRestoreSession: Any?
     private var store: SessionStore { SessionStore.shared }
@@ -21,6 +22,8 @@ final class SessionRestoreTests: XCTestCase {
         oldDirectory = store.directory
         oldBufferDirectory = store.bufferDirectory
         oldProvider = store.stateProvider
+        oldDeferredWindows = store.deferredWindows
+        store.deferredWindows = []
         store.directory = directory.appendingPathComponent("Support", isDirectory: true)
         store.bufferDirectory = store.directory.appendingPathComponent("Buffers", isDirectory: true)
         store.stateProvider = nil
@@ -34,9 +37,11 @@ final class SessionRestoreTests: XCTestCase {
 
     override func tearDownWithError() throws {
         // Drain queued session writes so nothing lands in the real store after it is restored.
+        store.deferredWindows = []
         store.stateProvider = { [] }
         _ = store.saveNow(synchronously: true)
         store.stateProvider = oldProvider
+        store.deferredWindows = oldDeferredWindows
         store.directory = oldDirectory
         store.bufferDirectory = oldBufferDirectory
         let d = AppRuntime.defaults
@@ -220,9 +225,6 @@ final class SessionRestoreTests: XCTestCase {
     }
 
     private func retryUnreadableBuffer(editFallback: Bool) throws {
-        let previous = store.deferredWindows
-        store.deferredWindows = []
-        defer { store.deferredWindows = previous }
         let url = try file("story.txt", Data("on disk".utf8))
         var backup: URL!
         var original = Data()
@@ -290,6 +292,75 @@ final class SessionRestoreTests: XCTestCase {
         let editor = try XCTUnwrap(controller.activeEditor)
         XCTAssertEqual(editor.scrollPosition.y, 1800, accuracy: 1)
         XCTAssertEqual(editor.textView.selectedRange().location, 5)
+    }
+
+    func testBackupMissingOnlyDuringInitialRestoreSurvivesCleanup() throws {
+        let url = try file("story.txt", Data("on disk".utf8))
+        let away = directory.appendingPathComponent("away")
+        var backup: URL!
+        try quitAndRelaunch(before: { c in
+            append(" with changes", to: try XCTUnwrap(c.open(url: url)))
+        }, betweenLaunches: {
+            let name = try XCTUnwrap(store.load()?.windows.first?.groups.first?.tabs.first?.buffer)
+            backup = store.bufferDirectory.appendingPathComponent(name)
+            try FileManager.default.moveItem(at: backup, to: away)
+        }, after: { c in
+            let live = try XCTUnwrap(c.activeDocument)
+            XCTAssertEqual(live.string as String, "on disk")
+            XCTAssertFalse(live.isDirty)
+            try FileManager.default.moveItem(at: away, to: backup)
+            store.stateProvider = { [c.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+            XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "on disk with changes")
+            let held = try XCTUnwrap(store.load()?.windows.first { $0.deferred == true })
+            XCTAssertEqual(held.groups.first?.tabs.first?.buffer, backup.lastPathComponent)
+
+            let retry = MainWindowController()
+            defer { close(retry) }
+            retry.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+            XCTAssertTrue(retry.activeDocument === live)
+            XCTAssertEqual(live.string as String, "on disk with changes")
+            XCTAssertTrue(live.isDirty)
+            XCTAssertTrue(store.deferredWindows.isEmpty)
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "on disk")
+        })
+    }
+
+    func testMissingUntitledBackupCanReturnAfterAnotherLaunch() throws {
+        let away = directory.appendingPathComponent("away")
+        var backup: URL!
+        try quitAndRelaunch(before: { c in
+            let draft = Document()
+            c.activeGroup.add(draft)
+            append("original draft", to: draft)
+        }, betweenLaunches: {
+            let name = try XCTUnwrap(store.load()?.windows.first?.groups.first?.tabs.first?.buffer)
+            backup = store.bufferDirectory.appendingPathComponent(name)
+            try FileManager.default.moveItem(at: backup, to: away)
+        }, after: { c in
+            let fallback = try XCTUnwrap(c.activeDocument)
+            XCTAssertEqual(fallback.length, 0)
+            append("new draft", to: fallback)
+            store.stateProvider = { [c.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+        })
+
+        let session = try XCTUnwrap(store.load())
+        let open = store.windowsForLaunch(session.windows, hold: false)
+        let fresh = MainWindowController()
+        defer { close(fresh) }
+        fresh.restore(try XCTUnwrap(open.first))
+        XCTAssertEqual(fresh.activeDocument?.string as String?, "new draft")
+        XCTAssertEqual(store.deferredWindows.first?.groups.first?.tabs.first?.buffer, backup.lastPathComponent)
+        try FileManager.default.moveItem(at: away, to: backup)
+        store.stateProvider = { [fresh.sessionState()] }
+        try store.saveNow(synchronously: true).get()
+        let retry = MainWindowController()
+        defer { close(retry) }
+        retry.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+        XCTAssertEqual(retry.activeDocument?.string as String?, "original draft")
+        XCTAssertEqual(fresh.activeDocument?.string as String?, "new draft")
+        XCTAssertTrue(store.deferredWindows.isEmpty)
     }
 
     func testMissingBufferFilesRestoreWithoutCrashingOrLosingTheFile() throws {
