@@ -16,11 +16,13 @@ final class FindTests: XCTestCase {
     }
 
     func testReloadInvalidatesAnOutstandingBackgroundSearch() {
-        withFind(String(repeating: "foo ", count: 100_000), query: "foo", replacement: "") { editor, _ in
+        withFind(String(repeating: "foo ", count: 100_000), query: "foo", replacement: "") { editor, bar in
+            bar.selectAllMatches()
             editor.document.replaceAllContent("xfoo")
             let completed = expectation(description: "Allow the older background result to return")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { completed.fulfill() }
             wait(for: [completed], timeout: 2)
+            XCTAssertFalse(bar.isHidden)
             XCTAssertEqual(editor.textView.findMatches, [NSRange(location: 1, length: 3)])
         }
     }
@@ -45,6 +47,11 @@ final class FindTests: XCTestCase {
         body(editor, editor.findBar!)
     }
 
+    private func type(_ value: String, in bar: FindBar) {
+        bar.findField.stringValue = value
+        bar.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: bar.findField.field))
+    }
+
     func testReplaceAllUsesTheVisibleBarsQueryOptionsAndReplacement() {
         withFind("cat CAT dog", query: "(cat)", replacement: "$1s") { editor, bar in
             withFind("dog", query: "dog", replacement: "wolf") { _, other in
@@ -58,6 +65,41 @@ final class FindTests: XCTestCase {
                 other.replaceAll()
                 XCTAssertEqual(other.editor.document.string as String, "wolf")
             }
+        }
+    }
+
+    func testSelectAllImmediatelyAfterTypingUsesTheNewQuery() {
+        withFind("cat dog cat dog", query: "cat", replacement: "") { editor, bar in
+            type("dog", in: bar)
+            bar.selectAllMatches()
+            XCTAssertEqual(editor.textView.allSelections, [NSRange(location: 4, length: 3), NSRange(location: 12, length: 3)])
+        }
+    }
+
+    func testPreviousImmediatelyAfterTypingWrapsToTheLastNewMatch() {
+        withFind("cat dog cat dog", query: "cat", replacement: "") { editor, bar in
+            type("dog", in: bar)
+            bar.step(forward: false)
+            XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 12, length: 3))
+        }
+    }
+
+    func testSelectAllWaitsForBackgroundMatches() {
+        withFind(String(repeating: "line\n", count: 65_000) + "end", query: "end", replacement: "") { editor, bar in
+            bar.selectAllMatches()
+            let selected = NSPredicate { _, _ in bar.isHidden }
+            expectation(for: selected, evaluatedWith: nil)
+            waitForExpectations(timeout: 3)
+            XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 325_000, length: 3))
+        }
+    }
+
+    func testReplaceDoesNotTreatAPartialSelectionAsAFullRegexMatch() {
+        withFind("cat dog", query: "\\w+", replacement: "fox") { editor, bar in
+            editor.textView.setAllSelections([NSRange(location: 0, length: 2)], scroll: false)
+            bar.replaceCurrent()
+            XCTAssertEqual(editor.document.string as String, "cat dog")
+            XCTAssertEqual(editor.textView.selectedRange(), NSRange(location: 4, length: 3))
         }
     }
 

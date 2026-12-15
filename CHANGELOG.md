@@ -45,11 +45,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Restoring a session keeps the right tab and split active** when an
   earlier file is missing or only unsaved work is reopened.
 - **Find and Replace uses what you see.** Searching in another tab or in
-  Find in Files no longer changes what an open Find bar will replace.
+  Find in Files no longer changes what an open Find bar will replace. With
+  regular expressions, Replace leaves partial matches alone.
 - **Find in Selection keeps separate selections apart.** Repeating Replace
   All, even after Undo and Redo, leaves the text between them untouched.
 - **Whole Word follows the file's language** when you switch languages.
   Replace in Files still changes only the matches you previewed.
+- **Find Next, Find Previous and Select All Matches wait for the latest
+  results** when you press a shortcut right after typing or while a large
+  file is still being searched.
 
 ## [0.7.1] - 2026-11-24
 

@@ -98,6 +98,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        findBar?.invalidateSearch()
         catchUpTarget = -1
         recolorScheduled = false
         baseDiffGeneration += 1

@@ -136,7 +136,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private var current = -1
     private var generation = 0
     private var searchScheduled = false
-    private var pendingSelectNearest = false
+    private enum Navigation { case step(Bool), selectAll }
+    private var pendingNavigation: Navigation?
     private var origin = NSRange(location: 0, length: 0)
     private var tooMany = false
     private var searching = false
@@ -300,9 +301,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     func dismiss() {
         rememberState()
         setScope([])
-        generation += 1
-        searching = false
-        pendingSelectNearest = false
+        invalidateSearch()
         snapshot = nil
         matches = []
         current = -1
@@ -382,11 +381,9 @@ final class FindBar: NSView, NSTextFieldDelegate {
         snapshotVersion = -1
         matches = []
         current = -1
-        pendingSelectNearest = false
         origin = editor.textView.selectedRange()
         editor.textView.setFindMatches([], current: nil)
-        generation += 1
-        searching = false
+        invalidateSearch()
         guard !isHidden else { return }
         search(selectNearest: false, debounce: 0)
     }
@@ -415,24 +412,29 @@ final class FindBar: NSView, NSTextFieldDelegate {
         search(selectNearest: false, debounce: 0.3)
     }
 
-    private func search(selectNearest: Bool, debounce: TimeInterval) {
+    func invalidateSearch() {
         generation += 1
         searching = false
+        searchScheduled = false
+        pendingNavigation = nil
+    }
+
+    private func search(selectNearest: Bool, debounce: TimeInterval) {
+        invalidateSearch()
         let gen = generation
-        pendingSelectNearest = pendingSelectNearest || selectNearest
         if debounce > 0 {
+            searchScheduled = true
             DispatchQueue.main.asyncAfter(deadline: .now() + debounce) { [weak self] in
                 guard let self, gen == self.generation else { return }
-                self.runSearch(gen)
+                self.runSearch(gen, selectNearest: selectNearest)
             }
         } else {
-            runSearch(gen)
+            runSearch(gen, selectNearest: selectNearest)
         }
     }
 
-    private func runSearch(_ gen: Int) {
-        let selectNearest = pendingSelectNearest
-        pendingSelectNearest = false
+    private func runSearch(_ gen: Int, selectNearest: Bool) {
+        searchScheduled = false
         guard let re = state.makeRegex(wordBoundaries: false) else {
             apply([], selectNearest: false)
             updateCount(invalid: !state.query.isEmpty)
@@ -457,7 +459,10 @@ final class FindBar: NSView, NSTextFieldDelegate {
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
                 self.searching = false
-                self.apply(ms, selectNearest: selectNearest)
+                let navigation = self.pendingNavigation
+                self.pendingNavigation = nil
+                self.apply(ms, selectNearest: selectNearest && navigation == nil)
+                if let navigation { self.navigate(navigation) }
             }
         }
     }
@@ -518,7 +523,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         let total = matches.count.formatted()
         if invalid {
             countLabel.stringValue = "Invalid"
-        } else if searching && matches.isEmpty {
+        } else if searching {
             countLabel.stringValue = "Searching…"
         } else if matches.isEmpty {
             countLabel.stringValue = state.query.isEmpty ? "" : "No results"
@@ -531,7 +536,27 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     func step(forward: Bool) {
+        navigate(.step(forward))
+    }
+
+    func selectAllMatches() {
+        navigate(.selectAll)
+    }
+
+    private func navigate(_ action: Navigation) {
+        // Return can arrive before the typing debounce or before a large file finishes searching.
+        if searchScheduled { search(selectNearest: false, debounce: 0) }
+        if searching {
+            pendingNavigation = action
+            return
+        }
         guard !matches.isEmpty else { NSSound.beep(); return }
+        guard case .step(let forward) = action else {
+            let ms = matches
+            dismiss()
+            editor.textView.setAllSelections(ms, primaryLocation: ms.first?.location)
+            return
+        }
         let sel = editor.textView.selectedRange()
         if forward {
             let i = firstIndex(atOrAfter: NSMaxRange(sel)) ?? 0
@@ -549,22 +574,17 @@ final class FindBar: NSView, NSTextFieldDelegate {
         updateCount()
     }
 
-    func selectAllMatches() {
-        guard !matches.isEmpty else { NSSound.beep(); return }
-        let ms = matches
-        dismiss()
-        editor.textView.setAllSelections(ms, primaryLocation: ms.first?.location)
-    }
-
     func replaceCurrent() {
+        guard !editor.document.isReadOnly else { NSSound.beep(); return }
+        if searchScheduled { search(selectNearest: false, debounce: 0) }
         guard let re = state.makeRegex(wordBoundaries: false) else { return }
         let tv = editor.textView
         let sel = tv.selectedRange()
+        // A narrowed regex search can turn a partial selection into a match of its own.
+        guard !searching, index(of: sel) != nil else { step(forward: true); return }
         let text = editor.document.string as String
         let options: NSRegularExpression.MatchingOptions = [.withTransparentBounds, .withoutAnchoringBounds]
-        let inScope = scope.isEmpty || scope.contains { $0.location <= sel.location && NSMaxRange(sel) <= NSMaxRange($0) }
-        if inScope, let m = re.firstMatch(in: text, options: options, range: sel), m.range == sel,
-           FindState.isWholeWord(sel, in: editor.document.string, isWordChar: wordCharTest) {
+        if let m = re.firstMatch(in: text, options: options, range: sel), m.range == sel {
             let rep = state.replacementString(for: m, in: text, regex: re)
             origin = NSRange(location: sel.location + rep.utf16.count, length: 0)
             tv.performEdits([TextEdit(sel, rep)], actionName: "Replace")
