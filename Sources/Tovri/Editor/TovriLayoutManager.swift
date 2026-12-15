@@ -1,8 +1,90 @@
 import AppKit
 
+/// TextKit normally finishes an entire paragraph even when asked for a single
+/// row. Give it smaller layout units for extreme wrapped lines. An empty
+/// separator consumes no characters, so editing and file offsets stay intact.
+private final class WrappedTypesetter: NSATSTypesetter {
+    private var remainingLines = 0
+    private var restoreRange: NSRange?
+    private static let sectionLength = 16_384
+
+    func prepareRestoredPosition(_ index: Int, lineStart: Int, text: NSString, manager: NSLayoutManager) {
+        // Leave at least one section above the viewport for upward scrolling.
+        // Align to a fixed grid so small caret movements don't change the wraps.
+        let distance = index - lineStart
+        guard distance > 4 * Self.sectionLength else { return }
+        let limit = lineStart + (distance / Self.sectionLength - 1) * Self.sectionLength
+        let start = boundary(near: limit, in: text)
+        guard start > lineStart else { return }
+        restoreRange = NSRange(location: start, length: index - start + 1)
+        defer { restoreRange = nil }
+        manager.ensureLayout(forCharacterRange: NSRange(location: index, length: 1))
+    }
+
+    override func layoutCharacters(in range: NSRange, for manager: NSLayoutManager,
+                                   maximumNumberOfLineFragments count: Int) -> NSRange {
+        // TextKit normally backs up to the preceding hard newline. For this
+        // one targeted request let it estimate the height of the unlaid prefix.
+        if let target = restoreRange, NSLocationInRange(NSMaxRange(target) - 1, range),
+           target.location > range.location {
+            // The original line budget includes the skipped prefix.
+            remainingLines = min(count, 512)
+            return super.layoutCharacters(in: NSRange(location: target.location,
+                                                       length: NSMaxRange(range) - target.location),
+                                          for: manager, maximumNumberOfLineFragments: remainingLines)
+        }
+        remainingLines = count
+        return super.layoutCharacters(in: range, for: manager, maximumNumberOfLineFragments: count)
+    }
+
+    override func endLine(withGlyphRange range: NSRange) {
+        super.endLine(withGlyphRange: range)
+        if remainingLines > 0 { remainingLines -= 1 }
+    }
+
+    override func layoutParagraph(at origin: NSPointPointer) -> Int {
+        let range = paragraphGlyphRange
+        guard range.length > TovriLayoutManager.longLineThreshold, let lm = layoutManager,
+              lm.textContainers.first?.widthTracksTextView == true,
+              let text = lm.textStorage?.mutableString else {
+            return super.layoutParagraph(at: origin)
+        }
+
+        // Process consecutive sections here. Returning to TextKit after each
+        // section would rescan the entire suffix on a jump to the end.
+        let separator = paragraphSeparatorGlyphRange
+        var start = range.location
+        while NSMaxRange(range) - start > TovriLayoutManager.longLineThreshold {
+            let limit = lm.characterIndexForGlyph(at: start + Self.sectionLength)
+            let end = lm.glyphIndexForCharacter(at: boundary(near: limit, in: text))
+            guard end > start, end < NSMaxRange(range) else { break }
+            super.setParagraphGlyphRange(NSRange(location: start, length: end - start),
+                                         separatorGlyphRange: NSRange(location: end, length: 0))
+            let next = super.layoutParagraph(at: origin)
+            if next != end || remainingLines == 0 { return next }
+            start = next
+        }
+        super.setParagraphGlyphRange(NSRange(location: start, length: NSMaxRange(range) - start),
+                                     separatorGlyphRange: separator)
+        return super.layoutParagraph(at: origin)
+    }
+
+    private func boundary(near index: Int, in text: NSString) -> Int {
+        // Prefer a nearby word boundary. For unbroken tokens, keep the entire
+        // composed character (including emoji and combining marks) together.
+        let start = max(0, index - 128)
+        let space = text.rangeOfCharacter(from: .whitespaces, options: .backwards,
+                                          range: NSRange(location: start, length: index - start))
+        return space.location == NSNotFound
+            ? text.rangeOfComposedCharacterSequence(at: index).location
+            : NSMaxRange(text.rangeOfComposedCharacterSequence(at: space.location))
+    }
+}
+
 /// Layout manager that enforces a uniform line height (so mixed fonts/emoji never make lines
 /// jump) and draws invisible characters in a subtle color.
 final class TovriLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
+    static let longLineThreshold = 20_000
     private(set) var lineHeight: CGFloat = 18
     private(set) var baseline: CGFloat = 14
     var showInvisibles = false
@@ -92,6 +174,24 @@ final class TovriLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    var usesLongLineLayout: Bool { typesetter is WrappedTypesetter }
+
+    func enableLongLineLayout() {
+        guard !usesLongLineLayout else { return }
+        backgroundLayoutEnabled = false
+        typesetter = WrappedTypesetter()
+    }
+
+    func prepareRestoredPosition(_ position: Int, in document: Document) {
+        guard let wrapped = typesetter as? WrappedTypesetter, allowsNonContiguousLayout,
+              textContainers.first?.widthTracksTextView == true, document.length > 0,
+              (0...document.length).contains(position) else { return }
+        let index = min(position, document.length - 1)
+        let line = document.lines.line(containing: index)
+        wrapped.prepareRestoredPosition(index, lineStart: document.lines.start(of: line),
+                                        text: document.textStorage.mutableString, manager: self)
+    }
 
     func configure(font: NSFont, lineHeightMultiple: CGFloat) {
         self.font = font

@@ -254,6 +254,32 @@ final class WindowRegressionTests: XCTestCase {
         }
     }
 
+    func testPlainWindowDefersSidebarUntilRequested() throws {
+        let folder = try makeFolder(["a.txt": "text"])
+        try withController { c in
+            c.newTab(nil)
+            try type("hello", in: c)
+            c.refreshGitStatus()
+            c.rootView.layoutSubtreeIfNeeded()
+            XCTAssertFalse(c.rootView.subviews.contains { $0 is SidebarView })
+
+            c.toggleSidebarCommand(nil)
+            c.rootView.layoutSubtreeIfNeeded()
+            let view = try XCTUnwrap(c.rootView.subviews.first { $0 is SidebarView } as? SidebarView)
+            XCTAssertFalse(view.isHidden)
+            XCTAssertGreaterThan(view.frame.width, 0)
+            c.toggleSidebarCommand(nil)
+            c.rootView.layoutSubtreeIfNeeded()
+            XCTAssertTrue(view.isHidden)
+
+            c.setFolder(folder)
+            XCTAssertTrue(c.sidebar === view)
+            XCTAssertFalse(view.isHidden)
+            XCTAssertEqual(view.root?.url.path, folder.realPathURL.path)
+            XCTAssertEqual(c.rootView.subviews.filter { $0 is SidebarView }.count, 1)
+        }
+    }
+
     func testOpeningAFolderLeavesTheSidebarSettingAlone() throws {
         let dir = try makeFolder()
         let d = AppRuntime.defaults

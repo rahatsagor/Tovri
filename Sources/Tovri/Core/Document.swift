@@ -37,7 +37,7 @@ final class Document: NSObject, NSTextStorageDelegate {
     let id = UUID()
     private(set) var url: URL?
     private(set) var untitledName: String
-    let textStorage = NSTextStorage()
+    private(set) var textStorage = NSTextStorage()
     let lines = LineIndex()
     let bookmarks = Bookmarks()
     private(set) var language: Language
@@ -231,6 +231,57 @@ final class Document: NSObject, NSTextStorageDelegate {
     func removeEditor(_ e: DocumentEditor) { editors.remove(e) }
     var editorCount: Int { editors.allObjects.count }
     private var allEditors: [DocumentEditor] { editors.allObjects.compactMap { $0 as? DocumentEditor } }
+
+    // Prepare fonts for an unattached buffer. A second window, a reload,
+    // or a settings change can make the result obsolete while the worker runs.
+    private static let fontQueue = DispatchQueue(label: "Tovri.restoreFonts", qos: .userInitiated)
+
+    func prepareRestoreFonts(stillNeeded: @escaping () -> Bool,
+                             insertedRange: @escaping () -> NSRange? = { nil },
+                             completion: @escaping () -> Void) {
+        let storageID = ObjectIdentifier(textStorage)
+        let version = editVersion
+        let key = attributesKey
+        let attributes = baseAttributes
+        let snapshot = string as String
+        // The worker owns the detached storage exclusively until handoff.
+        // Keep the live buffer available for session saves and other windows.
+        Self.fontQueue.async { [weak self] in
+            let prepared = NSTextStorage(string: snapshot, attributes: attributes)
+            Perf.measure("restore font fallback (worker)") {
+                // Font fallback allocates temporary arrays proportional to the
+                // requested range. Keep them bounded even for a single long line.
+                var start = 0
+                while start < prepared.length {
+                    let limit = min(prepared.length, start + 2_097_152)
+                    let end = NSMaxRange(prepared.mutableString.rangeOfComposedCharacterSequence(at: limit - 1))
+                    prepared.ensureAttributesAreFixed(in: NSRange(location: start, length: end - start))
+                    start = end
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard stillNeeded() else { return }
+                defer { completion() }
+                guard let self, ObjectIdentifier(self.textStorage) == storageID,
+                      self.editorCount == 0, self.textStorage.layoutManagers.isEmpty,
+                      !self.undoManager.canRedo,
+                      self.attributesKey == key,
+                      self.baseAttributes[.foregroundColor] as? NSColor == attributes[.foregroundColor] as? NSColor else { return }
+                if self.editVersion != version {
+                    // Only adopt prepared attributes after an exact UTF-16 comparison.
+                    // The live document is authoritative even for canonically equivalent text.
+                    guard let added = insertedRange(), added.location <= prepared.length,
+                          added.length == self.length - prepared.length else { return }
+                    prepared.replaceCharacters(in: NSRange(location: added.location, length: 0),
+                                               with: self.textStorage.attributedSubstring(from: added))
+                    guard Self.commonPrefixLength(prepared.mutableString, self.string) == self.length else { return }
+                } else if self.undoManager.canUndo { return }
+                self.textStorage.delegate = nil
+                self.textStorage = prepared
+                prepared.delegate = self
+            }
+        }
+    }
 
     // MARK: Attributes
 
@@ -622,7 +673,8 @@ final class Document: NSObject, NSTextStorageDelegate {
     private func detectIndentation(in source: NSString? = nil) -> Bool {
         guard Settings.shared.detectIndentation else { return false }
         let s = source ?? textStorage.mutableString
-        let totalLen = s.length
+        // Bound the indentation sample by characters as well as by lines.
+        let totalLen = min(s.length, 128 * 1024)
         var tabs = 0, spaces = 0
         var widths: [Int: Int] = [:]
         var prevIndent = 0

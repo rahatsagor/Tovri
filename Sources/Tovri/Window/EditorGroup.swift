@@ -14,11 +14,6 @@ final class EditorTab {
         let e = EditorView(document: document)
         e.delegate = delegate
         editor = e
-        if let sel = pendingSelection {
-            let len = document.length
-            let s = NSRange(location: min(sel.location, len), length: min(sel.length, max(0, len - min(sel.location, len))))
-            e.textView.setAllSelections([s], scroll: false)
-        }
         return e
     }
 
@@ -138,8 +133,66 @@ final class EditorGroup: NSObject, TabBarDelegate {
         return tab
     }
 
+    private(set) weak var restoringView: RestoringTextView?
+    private weak var loadingIndicator: NSProgressIndicator?
+
+    // A single oversized paragraph makes TextKit resolve font fallback for
+    // millions of characters at once. Show the window while it prepares.
+    func restoreSelection(_ index: Int) {
+        let tab = tabs[index]
+        let doc = tab.document
+        // Avoid copying a whole large, mostly multiline file for one outlier.
+        let threshold = max(1_000_000, doc.length / 2)
+        guard doc.length >= threshold, doc.editorCount == 0,
+              (0..<doc.lines.count).contains(where: {
+                  doc.lines.fullRange(of: $0, textLength: doc.length).length >= threshold
+              }) else {
+            select(index, focus: false)
+            return
+        }
+        selectedIndex = index
+        refreshTabBar()
+        if let view = RestoringTextView(tab: tab, frame: container.bounds.insetBy(dx: 0, dy: TabBarView.height)) {
+            restoringView = view
+            view.autoresizingMask = [.width, .height]
+            view.openEditor = { [weak self, weak tab] in
+                guard let self, let tab, self.activeTab === tab else { return nil }
+                self.select(self.selectedIndex)
+                return self.activeEditor?.textView
+            }
+            container.addSubview(view)
+        }
+        let spinner = NSProgressIndicator(frame: NSRect(x: container.bounds.midX - 10, y: container.bounds.maxY - 32,
+                                                        width: 20, height: 20))
+        spinner.style = .spinning
+        spinner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        container.addSubview(spinner)
+        loadingIndicator = spinner
+        spinner.startAnimation(nil)
+        doc.prepareRestoreFonts(stillNeeded: { [weak self, weak tab, weak spinner] in
+            guard let self, let tab, let spinner else { return false }
+            return self.loadingIndicator === spinner && self.activeTab === tab && self.container.window != nil
+        }, insertedRange: { [weak self] in self?.restoringView?.insertedRange }) { [weak self] in
+            guard let self else { return }
+            let window = self.container.window
+            let focus = self.controller.activeGroup === self && (window?.firstResponder == nil || window?.firstResponder === window || window?.firstResponder === self.restoringView)
+            Perf.measure("activate restored editor") { self.select(self.selectedIndex, focus: focus) }
+            if Perf.enabled {
+                Perf.log("[perf] restored editor focused=\(window?.firstResponder === self.activeEditor?.textView)")
+            }
+        }
+    }
+
+    func cancelLoading() {
+        restoringView?.removeFromSuperview()
+        restoringView = nil
+        loadingIndicator?.removeFromSuperview()
+        loadingIndicator = nil
+    }
+
     func select(_ index: Int, focus: Bool = true) {
         guard index >= 0, index < tabs.count else { return }
+        cancelLoading()
         let previous = activeEditor
         selectedIndex = index
         let tab = tabs[index]
@@ -150,12 +203,27 @@ final class EditorGroup: NSObject, TabBarDelegate {
         }
         layout()
         editor.layoutSubtreeIfNeeded()
+        // Restore only after the editor has its real wrap width. At construction
+        // time the scroll view can still be narrower than a single word.
+        if let selection = tab.pendingSelection {
+            tab.pendingSelection = nil
+            editor.layoutManager.prepareRestoredPosition(selection.location, in: tab.document)
+            editor.textView.setAllSelections([selection], scroll: false)
+        }
         if let scroll = tab.pendingScroll {
-            editor.scrollPosition = scroll
             tab.pendingScroll = nil
-            if let anchor = tab.pendingAnchor {
+            let anchor = tab.pendingAnchor
+            tab.pendingAnchor = nil
+            if let anchor, anchor.index <= tab.document.length {
+                editor.layoutManager.prepareRestoredPosition(anchor.index, in: tab.document)
+                // Old pixel offsets can fall inside the skipped prefix. Use the
+                // saved character directly when restoring a long wrapped line.
+                if !editor.wordWrap || !editor.layoutManager.usesLongLineLayout {
+                    editor.scrollPosition = scroll
+                }
                 editor.textView.restoreReadingAnchor(anchor)
-                tab.pendingAnchor = nil
+            } else {
+                editor.scrollPosition = scroll
             }
         }
         emptyView.isHidden = true
@@ -181,13 +249,13 @@ final class EditorGroup: NSObject, TabBarDelegate {
         guard index >= 0, index < tabs.count else { return nil }
         let tab = tabs[index]
         if !closeEditor {
-            tab.pendingSelection = tab.editor?.textView.selectedRange() ?? tab.pendingSelection
             tab.pendingScroll = tab.editor?.scrollPosition ?? tab.pendingScroll
             tab.editor?.removeFromSuperview()
         }
         tabs.remove(at: index)
         SessionStore.shared.setNeedsSave()
         let wasSelected = index == selectedIndex
+        if wasSelected { cancelLoading() }
         if closeEditor { tab.close() }
         if tabs.isEmpty {
             selectedIndex = -1

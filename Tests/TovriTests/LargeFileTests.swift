@@ -214,6 +214,289 @@ final class LargeFileTests: XCTestCase {
         }
     }
 
+    func testRestoringWrappedProseLeavesMostOfTheParagraphUnlaid() throws {
+        _ = NSApplication.shared
+        let text = String(repeating: "At the river, বাংলা লেখা, café and 📚. ", count: 30_000)
+        let doc = Document(text: text, name: "Novel.txt", language: LanguageRegistry.shared.plain)
+        let controller = MainWindowController()
+        defer {
+            controller.teardown()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let group = controller.activeGroup
+        let tab = group.add(doc, select: false)
+        tab.pendingSelection = NSRange(location: 0, length: 0)
+        tab.pendingScroll = .zero
+        controller.rootView.layoutSubtreeIfNeeded()
+        group.select(0, focus: false)
+        let editor = try XCTUnwrap(tab.editor)
+        defer { tab.close() }
+        XCTAssertTrue(editor.wordWrap)
+        let tv = editor.textView
+        let lm = editor.layoutManager
+        XCTAssertGreaterThan(tv.visibleCharacterRange.length, 0)
+        XCTAssertLessThan(lm.firstUnlaidCharacterIndex(), doc.length / 4)
+        _ = tv.lineRect(forCharacter: doc.length - 1)
+        XCTAssertLessThan(lm.firstUnlaidCharacterIndex(), doc.length / 4)
+        XCTAssertEqual(doc.lines.count, 1)
+        XCTAssertEqual(tv.string, text)
+    }
+
+    func testDistantWrappedRestoreSkipsPrefixAndKeepsReadingPosition() throws {
+        _ = NSApplication.shared
+        let text = String(repeating: "At the river, বাংলা লেখা, café and 📚. ", count: 30_000)
+        let doc = Document(text: text, name: "Novel.txt", language: LanguageRegistry.shared.plain)
+        let controller = MainWindowController()
+        defer {
+            controller.teardown()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let group = controller.activeGroup
+        controller.rootView.layoutSubtreeIfNeeded()
+        let tab = group.add(doc, select: false)
+        let caret = doc.length - 1
+        let anchor = doc.length - 1_000
+        tab.pendingSelection = NSRange(location: caret, length: 0)
+        tab.pendingAnchor = .init(index: anchor, offset: .zero)
+        tab.pendingScroll = CGPoint(x: 0, y: 100_000)
+        group.select(0, focus: false)
+        defer { tab.close() }
+        let editor = try XCTUnwrap(tab.editor)
+        let tv = editor.textView
+        XCTAssertEqual(tv.selectedRange().location, caret)
+        XCTAssertTrue(NSLocationInRange(anchor, tv.visibleCharacterRange))
+        XCTAssertTrue(tv.visibleRect.intersects(tv.caretRect(at: caret)))
+        XCTAssertLessThan(editor.layoutManager.firstUnlaidCharacterIndex(), doc.length / 4)
+        tv.setAllSelections([NSRange(location: caret, length: 1)])
+        tv.deleteBackward(nil)
+        XCTAssertEqual(doc.length, caret)
+        doc.undoManager.undo()
+        XCTAssertTrue(tv.string == text)
+        tv.moveToBeginningOfDocument(nil)
+        XCTAssertEqual(tv.visibleCharacterRange.location, 0)
+    }
+
+    func testLaunchPreparesDistantTabWithoutLosingPendingSessionOrUndo() throws {
+        _ = NSApplication.shared
+        let text = String(repeating: "At the river, বাংলা লেখা, café and 📚. ", count: 30_000)
+        let doc = Document(text: text, name: "Novel.txt", language: LanguageRegistry.shared.plain)
+        let controller = MainWindowController()
+        defer {
+            controller.teardown()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let group = controller.activeGroup
+        controller.rootView.layoutSubtreeIfNeeded()
+        let tab = group.add(doc, select: false)
+        let caret = doc.length - 1
+        tab.pendingSelection = NSRange(location: caret, length: 0)
+        tab.pendingAnchor = .init(index: caret - 500, offset: .zero)
+        tab.pendingScroll = .zero
+        let original = doc.textStorage
+        group.restoreSelection(0)
+        XCTAssertNil(tab.editor)
+        XCTAssertTrue(group.activeTab === tab)
+        XCTAssertEqual(tab.pendingSelection?.location, caret)
+        XCTAssertEqual(tab.pendingAnchor?.index, caret - 500)
+        let deadline = Date().addingTimeInterval(5)
+        while tab.editor == nil && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        let editor = try XCTUnwrap(tab.editor)
+        XCTAssertFalse(doc.textStorage === original)
+        XCTAssertTrue(editor.layoutManager.textStorage === doc.textStorage)
+        XCTAssertTrue(editor.textView.textStorage === doc.textStorage)
+        let tv = editor.textView
+        XCTAssertEqual(tv.selectedRange().location, caret)
+        XCTAssertTrue(tv.visibleRect.intersects(tv.caretRect(at: caret)))
+        XCTAssertLessThan(editor.layoutManager.firstUnlaidCharacterIndex(), doc.length / 4)
+        XCTAssertTrue(tv.string == text)
+        tv.setAllSelections([NSRange(location: caret, length: 1)])
+        tv.deleteBackward(nil)
+        XCTAssertEqual(doc.length, caret)
+        doc.undoManager.undo()
+        XCTAssertTrue(tv.string == text)
+    }
+
+    func testTypingBeforeFontPreparationCommitsImmediatelyAndSurvivesHandoff() throws {
+        _ = NSApplication.shared
+        let text = String(repeating: "At the river, বাংলা লেখা, café and 📚. ", count: 30_000)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let controller = MainWindowController()
+        defer {
+            controller.teardown()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let caret = text.utf16.count - 1
+        let tab = TabSession(path: file.path, untitledName: nil, buffer: nil, selection: caret,
+                             selectionLength: 0, scrollX: 0, scrollY: 0, language: nil,
+                             encoding: nil, lineEnding: nil)
+        let window = WindowSession(frame: "", folder: nil, sidebarVisible: false, sidebarWidth: 240,
+                                   layout: "single", groups: [GroupSession(tabs: [tab], selected: 0)],
+                                   activeGroup: 0, fullScreen: false)
+        controller.restore(window, preparingLargeTabs: true)
+        let group = controller.activeGroup
+        let input = try XCTUnwrap(group.restoringView)
+        let doc = try XCTUnwrap(group.activeTab?.document)
+        XCTAssertTrue(controller.window?.firstResponder === input)
+        let original = doc.textStorage
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: 0, windowNumber: controller.window!.windowNumber,
+                                                context: nil, characters: "a", charactersIgnoringModifiers: "a",
+                                                isARepeat: false, keyCode: 0))
+        input.keyDown(with: key)
+        XCTAssertEqual(group.activeTab?.pendingSelection?.location, caret + 1)
+        let typed = "aহ্যালো📚"
+        input.insertText("হ্যালো📚", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let expected = (text as NSString).replacingCharacters(in: NSRange(location: caret, length: 0), with: typed)
+        XCTAssertTrue(doc.string.isEqual(to: expected))
+        XCTAssertTrue(doc.isDirty)
+        XCTAssertNil(group.activeEditor)
+        XCTAssertEqual(group.activeTab?.pendingSelection?.location, caret + typed.utf16.count)
+        let deadline = Date().addingTimeInterval(5)
+        while group.activeEditor == nil && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        let editor = try XCTUnwrap(group.activeEditor)
+        XCTAssertTrue(controller.window?.firstResponder === editor.textView)
+        XCTAssertFalse(doc.textStorage === original)
+        XCTAssertEqual(editor.textView.selectedRange().location, caret + typed.utf16.count)
+        XCTAssertTrue(editor.textView.visibleRect.intersects(editor.textView.caretRect(at: caret + typed.utf16.count)))
+        XCTAssertTrue(editor.textView.string == expected)
+        try doc.save()
+        XCTAssertTrue(try Data(contentsOf: file) == Data(expected.utf8))
+        doc.undoManager.undo()
+        XCTAssertTrue(editor.textView.string == text)
+        doc.undoManager.redo()
+        XCTAssertTrue(editor.textView.string == expected)
+    }
+
+    func testPreparedFontsCannotReplaceANewerDocumentOrAnAttachedEditor() {
+        _ = NSApplication.shared
+        let changed = Document()
+        let shared = Document()
+        let done = expectation(description: "Both obsolete results discarded")
+        done.expectedFulfillmentCount = 2
+        for doc in [changed, shared] {
+            doc.restoreBuffer("Original 📚")
+            let storage = doc.textStorage
+            doc.prepareRestoreFonts(stillNeeded: { true }) {
+                XCTAssertTrue(doc.textStorage === storage)
+                done.fulfill()
+            }
+        }
+        changed.restoreBuffer("New independent edits")
+        let editor = EditorView(document: shared)
+        defer { editor.close() }
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(changed.string as String, "New independent edits")
+        XCTAssertTrue(shared.textStorage === editor.textView.textStorage)
+    }
+
+    func testSwitchingTabsCancelsPendingLaunchWithoutStealingFocus() {
+        _ = NSApplication.shared
+        let controller = MainWindowController()
+        defer {
+            controller.teardown()
+            controller.window?.delegate = nil
+            controller.window?.close()
+        }
+        let group = controller.activeGroup
+        let doc = Document(text: String(repeating: "café ", count: 220_000), name: "Novel.txt",
+                           language: LanguageRegistry.shared.plain)
+        let storage = doc.textStorage
+        let first = group.add(doc, select: false)
+        first.pendingSelection = NSRange(location: 900_000, length: 0)
+        group.restoreSelection(0)
+        let second = group.add(Document())
+        // A second preparation on the serial queue lets the cancelled one finish first.
+        let drained = expectation(description: "Background preparation completed")
+        second.document.prepareRestoreFonts(stillNeeded: { true }) { drained.fulfill() }
+        wait(for: [drained], timeout: 5)
+        XCTAssertTrue(group.activeTab === second)
+        XCTAssertNil(first.editor)
+        XCTAssertEqual(first.pendingSelection?.location, 900_000)
+        XCTAssertTrue(doc.textStorage === storage)
+    }
+
+    func testPastingLongProseUsesBoundedLayoutAndKeepsUndo() {
+        _ = NSApplication.shared
+        let doc = Document()
+        let editor = EditorView(document: doc)
+        defer { editor.close() }
+        editor.setWordWrap(false)
+        editor.layoutSubtreeIfNeeded()
+        let tv = editor.textView
+        // Simulate distinct keyboard events even though the test runs in one turn.
+        let undo = doc.undoManager
+        undo.groupsByEvent = false
+        let shortLines = String(repeating: "ordinary line\n", count: 2_000)
+        undo.beginUndoGrouping()
+        tv.insertPastedText(shortLines)
+        undo.endUndoGrouping()
+        XCTAssertFalse(editor.wordWrap)
+        XCTAssertFalse(editor.layoutManager.usesLongLineLayout)
+        let long = String(repeating: "At the river, বাংলা লেখা, café and 📚. ", count: 4_000)
+        undo.beginUndoGrouping()
+        tv.insertPastedText(long)
+        undo.endUndoGrouping()
+        XCTAssertTrue(editor.wordWrap)
+        XCTAssertTrue(editor.layoutManager.usesLongLineLayout)
+        XCTAssertEqual(tv.string, shortLines + long)
+        tv.selectAll(nil)
+        undo.beginUndoGrouping()
+        tv.deleteBackward(nil)
+        undo.endUndoGrouping()
+        XCTAssertEqual(doc.length, 0)
+        undo.undo()
+        XCTAssertEqual(tv.string, shortLines + long)
+        undo.undo()
+        XCTAssertEqual(tv.string, shortLines)
+    }
+
+    func testWrappedParagraphBreaksPreserveTextSelectionAndUndo() {
+        _ = NSApplication.shared
+        for unit in ["a", "বাংলা ", "👩🏽‍💻", "e\u{301}"] {
+            let text = String(repeating: unit, count: 42_000) + "\nlast"
+            let doc = Document(text: text, name: "Long.txt", language: LanguageRegistry.shared.plain)
+            let editor = EditorView(document: doc)
+            defer { editor.close() }
+            editor.frame.size = NSSize(width: 900, height: 600)
+            editor.layoutSubtreeIfNeeded()
+            let tv = editor.textView
+            let middle = (text as NSString).rangeOfComposedCharacterSequence(at: doc.length / 2)
+            for position in [0, middle.location, doc.length] {
+                tv.setAllSelections([NSRange(location: position, length: 0)])
+                XCTAssertTrue(tv.visibleRect.intersects(tv.caretRect(at: position)))
+            }
+            // Every glyph, including the real newline, must appear exactly once.
+            let lm = editor.layoutManager
+            let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: 0, length: doc.length),
+                                       actualCharacterRange: nil)
+            var next = 0
+            var bottom: CGFloat = 0
+            lm.enumerateLineFragments(forGlyphRange: glyphs) { row, _, _, range, _ in
+                XCTAssertEqual(range.location, next)
+                XCTAssertEqual(row.minY, bottom, accuracy: 0.5)
+                next = NSMaxRange(range)
+                bottom = row.maxY
+            }
+            XCTAssertEqual(next, NSMaxRange(glyphs))
+            tv.setAllSelections([middle])
+            tv.deleteBackward(nil)
+            XCTAssertEqual(tv.string, (text as NSString).replacingCharacters(in: middle, with: ""))
+            doc.undoManager.undo()
+            XCTAssertEqual(tv.string, text)
+            XCTAssertEqual(doc.lines.count, 2)
+        }
+    }
+
     func testOpeningALargeFileDoesNotLayOutTheWholeBuffer() {
         _ = NSApplication.shared
         let text = String(repeating: "let value = 42 // large-file fixture\n", count: 200_000)

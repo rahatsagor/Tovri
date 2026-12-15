@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Perf.startStallDetector()
         _ = Settings.shared
         _ = RecentFiles.shared.availableItems()
         ThemeManager.shared.refresh()
@@ -70,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     continue
                 }
                 let c = makeController()
-                c.restore(w)
+                c.restore(w, preparingLargeTabs: true)
                 c.rootView.layoutSubtreeIfNeeded()
                 c.showWindow(nil)
             }
@@ -102,7 +103,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         RunLoop.main.add(t, forMode: .common)
         sessionTimer = t
-        Perf.startStallDetector()
+        if Perf.enabled {
+            Perf.log("[perf] launch ready editorFocused=\(activeController?.window?.firstResponder is EditorTextView)")
+        }
         Updater.shared.start()
         integrationObserver = Integration.shared.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateIntegrationMenuItems() }

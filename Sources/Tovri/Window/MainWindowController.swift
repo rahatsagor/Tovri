@@ -164,7 +164,18 @@ final class DividerView: NSView {
 
 final class MainWindowController: NSWindowController, NSWindowDelegate, EditorViewDelegate, SidebarDelegate, StatusBarDelegate, NSMenuItemValidation {
     let rootView = RootView()
-    let sidebar = SidebarView()
+    // Plain document windows don't need an outline view or Git controls.
+    private var installedSidebar: SidebarView?
+    var sidebar: SidebarView {
+        if let installedSidebar { return installedSidebar }
+        let view = SidebarView()
+        installedSidebar = view
+        view.delegate = self
+        view.isHidden = !isSidebarShown
+        rootView.addSubview(view, positioned: .below, relativeTo: sidebarDivider)
+        updateSidebarDirtyMarks()
+        return view
+    }
     private let sidebarDivider = DividerView()
     let statusBar = StatusBarView()
     private(set) var groups: [EditorGroup] = []
@@ -221,9 +232,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         window.delegate = self
         rootView.controller = self
 
-        sidebar.delegate = self
         statusBar.delegate = self
-        rootView.addSubview(sidebar)
         sidebarDivider.drawsLine = false
         sidebarDivider.toolTip = "Drag to resize the sidebar. Double-click to reset its width."
         sidebarDivider.onDrag = { [weak self] p in
@@ -266,7 +275,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         var x: CGFloat = 0
         let fullScreen = window?.styleMask.contains(.fullScreen) ?? false
         let showSidebar = isSidebarShown
-        sidebar.isHidden = !showSidebar
+        installedSidebar?.isHidden = !showSidebar
         sidebarDivider.isHidden = !showSidebar
         if showSidebar {
             let w = min(sidebarWidth, b.width - 200)
@@ -626,7 +635,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                 tab.document.replaceAllContent(text)
             }
         }
-        if Settings.shared.gitChangesAndHistory && sidebar.isShowingChanges,
+        if Settings.shared.gitChangesAndHistory && installedSidebar?.isShowingChanges == true,
            source.isDirty && source.hasGitBaseline,
            let url = source.url,
            let root = folderURL.flatMap({ GitRepository.find(for: $0)?.root }) {
@@ -807,6 +816,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         folderURL = resolved
         if resolved != nil {
             sidebarVisible = true
+            _ = sidebar
         }
         // Lay out the sidebar frame before populating the outline view so AppKit never renders a
         // transitional zero-width or unpositioned frame.
@@ -865,10 +875,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         guard s.gitNeedsStatus, let folder = folderURL, let repo = GitRepository.find(for: folder) else {
             sidebarGitNeedsFullRefresh = false
             ignoredGeneration += 1
-            sidebar.setRepository(nil)
-            sidebar.setGitStatus([:])
-            sidebar.setIgnoredPaths([])
-            sidebar.setChangeCount(0)
+            installedSidebar?.setRepository(nil)
+            installedSidebar?.setGitStatus([:])
+            installedSidebar?.setIgnoredPaths([])
+            installedSidebar?.setChangeCount(0)
             if changedFileCount != 0 {
                 changedFileCount = 0
                 updateStatusBar()
@@ -941,6 +951,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
     }
 
     private func updateSidebarDirtyMarks() {
+        guard let sidebar = installedSidebar else { return }
         let paths = Set(allOpenDocuments().filter { $0.isDirty }.compactMap { $0.url?.standardizedFileURL.path })
         sidebar.setDirtyPaths(paths)
     }
@@ -1109,7 +1120,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         if findInFilesPanel.isVisible { findInFilesPanel.close() }
         closeQuickLookIfOwned()
         let docs = allOpenDocuments()
-        for g in groups { for t in g.tabs { t.close() } }
+        for g in groups {
+            g.cancelLoading()
+            for t in g.tabs { t.close() }
+        }
         let others = (NSApp.delegate as? AppDelegate)?.controllers.filter { $0 !== self } ?? []
         for d in docs {
             WaitRegistry.shared.documentMayHaveClosed(d, stillOpen: others.contains { $0.allOpenDocuments().contains { $0 === d } })
@@ -1591,6 +1605,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
     @objc func toggleSidebarCommand(_ sender: Any?) {
         if folderURL == nil {
             sidebarForcedOpen.toggle()
+            if sidebarForcedOpen { _ = sidebar }
         } else {
             sidebarVisible.toggle()
             Settings.shared.sidebarVisible = sidebarVisible
@@ -2632,7 +2647,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         store.deferredWindows.remove(at: index)
     }
 
-    func restore(_ s: WindowSession) {
+    func restore(_ s: WindowSession, preparingLargeTabs: Bool = false) {
         var unreadable: [TabSession] = []
         if !s.frame.isEmpty { window?.setFrame(NSRectFromString(s.frame), display: false) }
         sidebarVisible = s.sidebarVisible
@@ -2722,10 +2737,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                     tab.pendingAnchor = .init(index: index, offset: CGPoint(x: 0, y: t.anchorOffset ?? 0))
                 }
             }
-            if !g.tabs.isEmpty { g.select(min(selected, g.tabs.count - 1), focus: false) }
+            if !g.tabs.isEmpty {
+                let index = min(selected, g.tabs.count - 1)
+                if preparingLargeTabs { g.restoreSelection(index) }
+                else { g.select(index, focus: false) }
+            }
         }
         activeGroupIndex = min(max(0, s.activeGroup), groups.count - 1)
         updateGroupFocus()
+        if let view = activeGroup.restoringView {
+            window?.initialFirstResponder = view
+            window?.makeFirstResponder(view)
+            if Perf.enabled { Perf.log("[perf] restore input focused=\(window?.firstResponder === view)") }
+        }
         // Keep a reference so the next session save doesn't collect unreadable backups.
         if !unreadable.isEmpty {
             var retry = s

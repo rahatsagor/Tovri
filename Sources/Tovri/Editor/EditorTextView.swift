@@ -198,18 +198,24 @@ final class EditorTextView: NSTextView {
         if full.length == 0 {
             r = tlm.extraTextBand
             if r.height == 0 { r = NSRect(x: 0, y: 0, width: 0, height: lineHeight) }
+        } else if full.length > 5000 {
+            // A caret can be millions of characters away from the start of a
+            // wrapped line. Highlight its existing visual row without forcing layout.
+            let g = lm.glyphIndexForCharacter(at: min(loc, len - 1))
+            r = lm.lineFragmentRect(forGlyphAt: g, effectiveRange: nil, withoutAdditionalLayout: true)
+            if r.isEmpty { return .zero }
+            if tlm.hasGaps { r = tlm.textBand(forGlyphAt: g) }
         } else {
             let gr = lm.glyphRange(forCharacterRange: full, actualCharacterRange: nil)
             guard gr.length > 0 else { return .zero }
             let first = tlm.textBand(forGlyphAt: gr.location)
-            if full.length > 5000 || !(textContainer?.widthTracksTextView ?? false) {
+            if !tc.widthTracksTextView {
                 r = first
             } else {
                 let last = tlm.textBand(forGlyphAt: NSMaxRange(gr) - 1)
                 r = first.union(last)
             }
         }
-        _ = tc
         return NSRect(x: 0, y: r.minY + textContainerOrigin.y, width: bounds.width, height: r.height)
     }
 
@@ -1834,6 +1840,7 @@ final class EditorTextView: NSTextView {
     func insertPastedText(_ source: String, fullLine: Bool = false) {
         guard isEditable, !document.isReadOnly else { return }
         let s = LineEnding.normalize(source, rawData: nil).0
+        editor?.prepareForPaste(s)
         let sels = allSelections
         if fullLine && sels.allSatisfy({ $0.length == 0 }) {
             let edits = sels.map { r -> TextEdit in

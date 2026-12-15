@@ -86,7 +86,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
         nc.addObserver(self, selector: #selector(bookmarksChanged), name: .bookmarksDidChange, object: document)
         nc.addObserver(self, selector: #selector(documentStateChanged), name: .documentStateDidChange, object: document)
 
-        if document.length > 0 && hasVeryLongLines() { wordWrapOverride = true }
+        if hasVeryLongLines() { prepareForLongLines(initial: true) }
         applySettings()
         applyTheme()
     }
@@ -118,15 +118,37 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
     }
 
     private func hasVeryLongLines() -> Bool {
+        guard document.length > TovriLayoutManager.longLineThreshold else { return false }
         let lines = document.lines
         let count = lines.count
         var prev = 0
         for i in 1..<count {
             let s = lines.start(of: i)
-            if s - prev > 20_000 { return true }
+            if s - prev > TovriLayoutManager.longLineThreshold { return true }
             prev = s
         }
-        return document.length - prev > 20_000
+        return document.length - prev > TovriLayoutManager.longLineThreshold
+    }
+
+    private func prepareForLongLines(initial: Bool = false) {
+        layoutManager.enableLongLineLayout()
+        guard wordWrapOverride == nil else { return }
+        wordWrapOverride = true
+        if !initial && !wordWrap { setWordWrap(true) }
+    }
+
+    // Configure the view before NSTextView scrolls to the end of the paste.
+    func prepareForPaste(_ text: String) {
+        let limit = TovriLayoutManager.longLineThreshold
+        guard !layoutManager.usesLongLineLayout, text.utf16.count > limit else { return }
+        var length = 0
+        for unit in text.utf16 {
+            length = unit == 10 ? 0 : length + 1
+            if length > limit {
+                prepareForLongLines()
+                return
+            }
+        }
     }
 
     // MARK: Layout
@@ -486,6 +508,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
         closeChangeCard()
         layoutManager.setFoldsStorage([])
         colorizer.clearAll()
+        if !layoutManager.usesLongLineLayout && hasVeryLongLines() { prepareForLongLines() }
         let len = document.length
         let sel = textView.selectedRange()
         textView.setAllSelections([NSRange(location: min(sel.location, len), length: 0)], scroll: false)
