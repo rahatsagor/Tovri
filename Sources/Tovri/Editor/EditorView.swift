@@ -325,6 +325,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
         textView.applyFontMetrics()
         commitOverview?.applyTheme()
         layoutManager.showInvisibles = s.showInvisibles
+        layoutManager.newlineSymbol = s.newlineSymbol
         textView.scrollPastEnd = s.scrollPastEnd
         if comparisonLabel == nil ? !s.gitGutter : comparisonUsesGit && !s.gitChangesAndHistory { setComparing(false) }
         if !s.gitGutter && comparisonUsesGit { closeChangeCard() }

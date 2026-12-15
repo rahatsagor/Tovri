@@ -178,6 +178,9 @@ text. These use macOS substitutions and stay off in code and Markdown.
 To see where else a word appears, enable **Highlight other occurrences
 of the word at the caret** in Editor settings.
 
+With **Invisible characters** on, choose `¬`, `↵` or `¶` for line endings
+or hide them. The marks aren't part of your file.
+
 ## Requirements
 
 - A Mac with Apple silicon, running macOS 14 Sonoma or later.

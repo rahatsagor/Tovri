@@ -193,6 +193,7 @@ struct EditorSettings: View {
     @AppStorage(Settings.Key.smartQuotes) private var smartQuotes = false
     @AppStorage(Settings.Key.smartDashes) private var smartDashes = false
     @AppStorage(Settings.Key.highlightCaretWord) private var caretWord = false
+    @AppStorage(Settings.Key.newlineSymbol) private var newlineSymbol = "¬"
     @AppStorage(Settings.Key.languageIndentation) private var languageIndentation = ""
     @State private var rulers = Settings.shared.rulersText
 
@@ -226,6 +227,12 @@ struct EditorSettings: View {
                 Toggle("Highlight current line", isOn: $currentLine)
                 Toggle("Indent guides", isOn: $guides)
                 Toggle("Invisible characters", isOn: $invisibles)
+                if invisibles {
+                    Picker("Line endings", selection: $newlineSymbol) {
+                        Text("Hidden").tag("")
+                        ForEach(["¬", "↵", "¶"], id: \.self) { Text($0).tag($0) }
+                    }
+                }
                 Toggle("Highlight matching brackets", isOn: $brackets)
                 Toggle("Highlight occurrences of selection", isOn: $occurrences)
                 Toggle("Highlight other occurrences of the word at the caret", isOn: $caretWord)

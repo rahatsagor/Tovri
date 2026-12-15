@@ -16,6 +16,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   interrupted startup.
 - **Highlight the word at the caret** elsewhere on screen without
   selecting it first. Turn this on in Editor settings.
+- **Choose a line-ending marker** or hide it while keeping spaces and tabs
+  visible.
 - **Smart quotes and smart dashes** are available separately for plain
   text. Both are off by default.
 

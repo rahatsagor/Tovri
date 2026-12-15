@@ -6,6 +6,9 @@ final class TovriLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private(set) var lineHeight: CGFloat = 18
     private(set) var baseline: CGFloat = 14
     var showInvisibles = false
+    var newlineSymbol = "¬" {
+        didSet { if oldValue != newlineSymbol { invisibleCache[10] = nil } }
+    }
     var invisiblesColor: NSColor = .tertiaryLabelColor
     private var font: NSFont = .monospacedSystemFont(ofSize: 13, weight: .regular)
     private(set) var foldPlaceholderWidth: CGFloat = 24
@@ -254,7 +257,7 @@ final class TovriLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let glyph: String
         switch c {
         case 9: glyph = "→"
-        case 10: glyph = "¬"
+        case 10: glyph = newlineSymbol
         default: glyph = "·"
         }
         let s = NSAttributedString(string: glyph, attributes: [.font: font, .foregroundColor: invisiblesColor])
@@ -285,7 +288,7 @@ final class TovriLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                     continue
                 }
                 let c = chars.character(at: i)
-                if c == 32 || c == 9 || c == 10, let p = invisibleDrawPosition(forCharacterAt: i, at: origin) {
+                if c == 32 || c == 9 || (c == 10 && !newlineSymbol.isEmpty), let p = invisibleDrawPosition(forCharacterAt: i, at: origin) {
                     invisible(c).draw(at: p)
                 }
                 i += 1
