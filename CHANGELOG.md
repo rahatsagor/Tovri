@@ -44,6 +44,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   If the previous backup is missing, Tovri skips the wait.
 - **Restoring a session keeps the right tab and split active** when an
   earlier file is missing or only unsaved work is reopened.
+- **Find and Replace uses what you see.** Searching in another tab or in
+  Find in Files no longer changes what an open Find bar will replace.
 - **Find in Selection keeps separate selections apart.** Repeating Replace
   All, even after Undo and Redo, leaves the text between them untouched.
 - **Whole Word follows the file's language** when you switch languages.

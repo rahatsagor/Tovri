@@ -946,6 +946,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
             addSubview(bar)
         }
         guard let bar = findBar else { return }
+        if !wasHidden { bar.rememberState() }
         bar.isHidden = false
         bar.setReplaceVisible(replace)
         // Like other editors, a selection spanning lines means "find in here".
@@ -1028,6 +1029,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
         if r.length == 0, let w = textView.wordRange(at: sel.location) { r = w }
         guard r.length > 0 else { return }
         let s = document.string.substring(with: r)
+        if let bar = findBar, !bar.isHidden { bar.rememberState() }
         FindState.shared.query = FindState.shared.regex ? NSRegularExpression.escapedPattern(for: s) : s
         if let bar = findBar, !bar.isHidden { bar.queryDidChange() } else { findBar?.syncFromState() }
     }

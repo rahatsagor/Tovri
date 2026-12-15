@@ -8,6 +8,14 @@ final class FindState {
     var caseSensitive = false
     var wholeWord = false
 
+    func copy(from other: FindState) {
+        query = other.query
+        replacement = other.replacement
+        regex = other.regex
+        caseSensitive = other.caseSensitive
+        wholeWord = other.wholeWord
+    }
+
     /// With `wordBoundaries` false, Whole Word is left to `enumerateMatches`, which uses an
     /// editor's own word characters. Otherwise it's built into the pattern with the default word
     /// characters (`isWordU`) rather than `\b`, so `$var` or `foo.` match the same way.
@@ -122,6 +130,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     private(set) var replaceVisible = false
     var preferredHeight: CGFloat { replaceVisible ? 76 : 42 }
+    // Other tabs and Find in Files can change the shared defaults while this bar stays open.
+    private let state = FindState()
     private var matches: [NSRange] = []
     private var current = -1
     private var generation = 0
@@ -182,12 +192,20 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     func syncFromState() {
-        let st = FindState.shared
-        findField.stringValue = st.query
-        replaceField.stringValue = st.replacement
-        caseButton.isOn = st.caseSensitive
-        wordButton.isOn = st.wholeWord
-        regexButton.isOn = st.regex
+        state.copy(from: .shared)
+        findField.stringValue = state.query
+        replaceField.stringValue = state.replacement
+        updateOptions()
+    }
+
+    private func updateOptions() {
+        caseButton.isOn = state.caseSensitive
+        wordButton.isOn = state.wholeWord
+        regexButton.isOn = state.regex
+    }
+
+    func rememberState() {
+        FindState.shared.copy(from: state)
     }
 
     override func layout() {
@@ -280,6 +298,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     func dismiss() {
+        rememberState()
         setScope([])
         generation += 1
         searching = false
@@ -308,8 +327,9 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     private func toggleOption(_ key: ReferenceWritableKeyPath<FindState, Bool>) {
-        FindState.shared[keyPath: key].toggle()
-        syncFromState()
+        state[keyPath: key].toggle()
+        rememberState()
+        updateOptions()
         search(selectNearest: true, debounce: 0)
     }
 
@@ -318,11 +338,12 @@ final class FindBar: NSView, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         guard let f = obj.object as? NSTextField else { return }
         if f === findField.field {
-            FindState.shared.query = f.stringValue
+            state.query = f.stringValue
             search(selectNearest: true, debounce: 0.05)
         } else {
-            FindState.shared.replacement = f.stringValue
+            state.replacement = f.stringValue
         }
+        rememberState()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
@@ -351,7 +372,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     // MARK: Matching
 
     func documentLanguageDidChange() {
-        if !isHidden && FindState.shared.wholeWord { search(selectNearest: false, debounce: 0) }
+        if !isHidden && state.wholeWord { search(selectNearest: false, debounce: 0) }
     }
 
     /// Reloads replace the whole buffer, so neither cached matches nor an in-flight search is valid.
@@ -412,9 +433,9 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private func runSearch(_ gen: Int) {
         let selectNearest = pendingSelectNearest
         pendingSelectNearest = false
-        guard let re = FindState.shared.makeRegex(wordBoundaries: false) else {
+        guard let re = state.makeRegex(wordBoundaries: false) else {
             apply([], selectNearest: false)
-            updateCount(invalid: !FindState.shared.query.isEmpty)
+            updateCount(invalid: !state.query.isEmpty)
             return
         }
         let doc = editor.document
@@ -443,7 +464,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     /// Whole Word's test for this editor's language, or nil when Whole Word is off.
     private var wordCharTest: ((UInt16) -> Bool)? {
-        FindState.shared.wholeWord ? FindState.wordCharTest(editor.document.language) : nil
+        state.wholeWord ? FindState.wordCharTest(editor.document.language) : nil
     }
 
     private static func collect(_ re: NSRegularExpression, in text: String, ranges: [NSRange],
@@ -500,7 +521,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         } else if searching && matches.isEmpty {
             countLabel.stringValue = "Searching…"
         } else if matches.isEmpty {
-            countLabel.stringValue = FindState.shared.query.isEmpty ? "" : "No results"
+            countLabel.stringValue = state.query.isEmpty ? "" : "No results"
         } else if current >= 0 {
             countLabel.stringValue = "\(current + 1) of \(total)\(tooMany ? "+" : "")"
         } else {
@@ -536,7 +557,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     }
 
     func replaceCurrent() {
-        guard let re = FindState.shared.makeRegex(wordBoundaries: false) else { return }
+        guard let re = state.makeRegex(wordBoundaries: false) else { return }
         let tv = editor.textView
         let sel = tv.selectedRange()
         let text = editor.document.string as String
@@ -544,7 +565,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         let inScope = scope.isEmpty || scope.contains { $0.location <= sel.location && NSMaxRange(sel) <= NSMaxRange($0) }
         if inScope, let m = re.firstMatch(in: text, options: options, range: sel), m.range == sel,
            FindState.isWholeWord(sel, in: editor.document.string, isWordChar: wordCharTest) {
-            let rep = FindState.shared.replacementString(for: m, in: text, regex: re)
+            let rep = state.replacementString(for: m, in: text, regex: re)
             origin = NSRange(location: sel.location + rep.utf16.count, length: 0)
             tv.performEdits([TextEdit(sel, rep)], actionName: "Replace")
             if sel.length == 0 {
@@ -562,7 +583,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     func replaceAll() {
         guard !editor.document.isReadOnly else { NSSound.beep(); return }
-        guard let re = FindState.shared.makeRegex(wordBoundaries: false) else { return }
+        guard let re = state.makeRegex(wordBoundaries: false) else { return }
         let text = editor.document.string as String
         let ranges = scope.isEmpty ? [NSRange(location: 0, length: editor.document.length)] : scope
         let isWordChar = wordCharTest
@@ -576,7 +597,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
             guard range.length > 0 else { continue }
             let before = delta
             FindState.enumerateMatches(re, in: text, range: range, isWordChar: isWordChar) { m in
-                let replacement = FindState.shared.replacementString(for: m, in: text, regex: re)
+                let replacement = state.replacementString(for: m, in: text, regex: re)
                 edits.append(TextEdit(m.range, replacement))
                 if !scope.isEmpty { delta += replacement.utf16.count - m.range.length }
                 return true

@@ -45,6 +45,22 @@ final class FindTests: XCTestCase {
         body(editor, editor.findBar!)
     }
 
+    func testReplaceAllUsesTheVisibleBarsQueryOptionsAndReplacement() {
+        withFind("cat CAT dog", query: "(cat)", replacement: "$1s") { editor, bar in
+            withFind("dog", query: "dog", replacement: "wolf") { _, other in
+                FindState.shared.regex = false
+                FindState.shared.caseSensitive = false
+                other.queryDidChange()
+                XCTAssertEqual(bar.findField.stringValue, "(cat)")
+                XCTAssertEqual(bar.replaceField.stringValue, "$1s")
+                bar.replaceAll()
+                XCTAssertEqual(editor.document.string as String, "cats CAT dog")
+                other.replaceAll()
+                XCTAssertEqual(other.editor.document.string as String, "wolf")
+            }
+        }
+    }
+
     func testWholeWordRefreshesWhenTheDocumentLanguageChanges() {
         withFind("$el el", query: "el", replacement: "item") { editor, bar in
             FindState.shared.wholeWord = true
