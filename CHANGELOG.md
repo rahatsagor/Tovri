@@ -9,6 +9,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-16
+
 ### Added
 
 - **Start with a fresh window** by holding Option at launch. Recover saved
@@ -28,6 +30,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Document windows wait to build the sidebar until you open a folder or
+  show the sidebar.
 - Settings loads panes on demand and opens without waiting for the
   installed font list.
 - Large selections in prose get a word count after you pause selecting.
@@ -61,6 +65,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Opening or restoring a file with a very long paragraph uses less memory
+  and no longer lays out the whole paragraph to show its first rows.
+  When a huge paragraph dominates a restored file, the window opens while
+  Tovri prepares fonts in the background. You can start typing at the saved
+  caret in a short excerpt before the full editor appears.
 - Starting a selection clears the previous line highlight. Deleting a
   selection now uses the same undoable edit as deleting multiple selections.
 - Turning off Hot Exit and session restoration no longer deletes unsaved
@@ -702,7 +711,8 @@ agent just changed.
 - VoiceOver reads tabs, the status bar, the sidebar's Git status and the
   empty editor's shortcuts and recent files.
 
-[Unreleased]: https://github.com/rahatsagor/Tovri/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/rahatsagor/Tovri/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/rahatsagor/Tovri/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/rahatsagor/Tovri/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/rahatsagor/Tovri/compare/v0.6.3...v0.7.0
 [0.6.3]: https://github.com/rahatsagor/Tovri/compare/v0.6.2...v0.6.3
