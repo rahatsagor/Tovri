@@ -494,9 +494,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @discardableResult
     @objc func reopenClosedWindow(_ sender: Any?) -> MainWindowController? {
         let store = SessionStore.shared
-        let s: WindowSession
+        let c: MainWindowController
         if let closed = closedWindows.popLast() {
-            s = closed
+            c = restoreClosed(closed)
         } else if !store.deferredWindows.isEmpty {
             let alert = NSAlert()
             alert.messageText = "Recover a window"
@@ -512,10 +512,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             alert.addButton(withTitle: "Recover")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn, store.deferredWindows.indices.contains(picker.indexOfSelectedItem) else { return nil }
-            s = store.deferredWindows.remove(at: picker.indexOfSelectedItem)
             beginRestore()
+            c = makeController()
+            c.restoreDeferredWindow(at: picker.indexOfSelectedItem)
+            showRestoredWindow(c)
         } else { NSSound.beep(); return nil }
-        let c = restoreClosed(s)
         c.window?.makeKeyAndOrderFront(nil)
         SessionStore.shared.setNeedsSave()
         return c
@@ -524,10 +525,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func restoreClosed(_ s: WindowSession) -> MainWindowController {
         let c = makeController()
         c.restore(s)
+        showRestoredWindow(c)
+        return c
+    }
+
+    private func showRestoredWindow(_ c: MainWindowController) {
         if c.groups.allSatisfy({ $0.tabs.isEmpty }) && c.folderURL == nil { c.newTab(nil) }
         c.rootView.layoutSubtreeIfNeeded()
         c.showWindow(nil)
-        return c
     }
 
     /// The window for a file opened from Finder or the command line. With no window open, a

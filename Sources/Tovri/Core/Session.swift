@@ -269,14 +269,12 @@ final class SessionStore {
         if !Settings.shared.restoreSession && Settings.shared.hotExit {
             windows = SessionStore.hotExitOnlyWindows(from: windows)
         }
-        // Recovery snapshots are independent of preferences changed in a fresh window.
-        windows += deferredWindows
         let fm = FileManager.default
         let pendingNames = Set(pendingWrites.keys)
         writtenLock.lock()
         let inFlightNames = Set(inFlightBuffers.values)
         writtenLock.unlock()
-        for wi in windows.indices where windows[wi].closed == true || windows[wi].deferred == true {
+        for wi in windows.indices where windows[wi].closed == true {
             for gi in windows[wi].groups.indices {
                 for ti in windows[wi].groups[gi].tabs.indices {
                     if let buf = windows[wi].groups[gi].tabs[ti].buffer,
@@ -288,10 +286,14 @@ final class SessionStore {
                 }
             }
         }
-        let session = AppSession(windows: windows)
+        // A deferred backup may be temporarily unavailable. Keep its name for retry
+        // and garbage collection without making new saves depend on it.
+        let required = Set(windows.flatMap { $0.groups.flatMap { $0.tabs.compactMap(\.buffer) } })
+        let held = deferredWindows.flatMap { $0.groups.flatMap { $0.tabs.compactMap(\.buffer) } }
+        let keep = held.isEmpty ? required : required.union(held)
+        let session = AppSession(windows: windows + deferredWindows)
         let data: Data
         do { data = try JSONEncoder().encode(session) } catch { return .failure(error) }
-        let keep = Set(session.windows.flatMap { w in w.groups.flatMap { g in g.tabs.compactMap { $0.buffer } } })
         let writes = pendingWrites.values.filter { keep.contains($0.name) }
         pendingWrites = [:]
         writtenLock.lock()
@@ -315,7 +317,7 @@ final class SessionStore {
                     writtenLock.unlock()
                 }
                 // Closed-window snapshots can reference buffers without queueing new writes.
-                for name in keep {
+                for name in required {
                     let buffer = dir.appendingPathComponent(name)
                     guard fm.fileExists(atPath: buffer.path) else {
                         throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: buffer.path])

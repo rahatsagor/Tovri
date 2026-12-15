@@ -2612,6 +2612,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                              groups: gs, activeGroup: activeGroupIndex, fullScreen: window?.styleMask.contains(.fullScreen) ?? false)
     }
 
+    func restoreDeferredWindow(at index: Int) {
+        let store = SessionStore.shared
+        // Keep the original snapshot until restore has requeued any unreadable tabs.
+        restore(store.deferredWindows[index])
+        store.deferredWindows.remove(at: index)
+    }
+
     func restore(_ s: WindowSession) {
         var unreadable: [TabSession] = []
         if !s.frame.isEmpty { window?.setFrame(NSRectFromString(s.frame), display: false) }
@@ -2657,7 +2664,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                 if let b = t.buffer {
                     let backup = SessionStore.shared.bufferDirectory.appendingPathComponent(b)
                     do { recoveredText = try String(contentsOf: backup, encoding: .utf8) }
-                    catch CocoaError.fileReadNoSuchFile { /* Fall back to the file on disk. */ }
+                    catch CocoaError.fileReadNoSuchFile where s.deferred != true { /* Fall back to the file on disk. */ }
                     catch { unreadable.append(t) }
                 }
                 if let text = recoveredText {
@@ -2680,7 +2687,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                         copy.restoreBuffer(text)
                         shown = copy
                     }
-                } else if let source = t.backupSource {
+                } else if t.buffer == nil, let source = t.backupSource {
+                    // A disk fallback after a failed read hasn't applied the backup's version.
                     d.noteSessionSource(source)
                 }
                 if let marks = t.bookmarks, shown.bookmarks.isEmpty { shown.bookmarks.set(marks, lineCount: shown.lines.count) }

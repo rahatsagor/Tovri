@@ -75,13 +75,16 @@ final class SessionPersistenceTests: XCTestCase {
         try store.saveNow(synchronously: true).get()
         let saved = try XCTUnwrap(store.load())
         _ = store.windowsForLaunch(saved.windows, hold: true)
-        try FileManager.default.removeItem(at: savedBuffer())
+        let missing = try savedBuffer()
+        try FileManager.default.removeItem(at: missing)
         let fresh = Document()
         fresh.restoreBuffer("new work")
         bind(fresh)
         try store.saveNow(synchronously: true).get()
         XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8), "new work")
-        XCTAssertNil(store.load()?.windows.last?.groups.first?.tabs.first?.buffer)
+        let restarted = try XCTUnwrap(store.load())
+        _ = store.windowsForLaunch(restarted.windows, hold: false)
+        XCTAssertEqual(store.deferredWindows.first?.groups.first?.tabs.first?.buffer, missing.lastPathComponent)
     }
 
     func testUnreadableSessionIsPreservedBeforeNextSave() throws {

@@ -212,24 +212,70 @@ final class SessionRestoreTests: XCTestCase {
     }
 
     func testUnreadableBufferSurvivesNextSessionSave() throws {
+        try retryUnreadableBuffer(editFallback: false)
+    }
+
+    func testRetryKeepsIndependentEditsToTheFallbackDocument() throws {
+        try retryUnreadableBuffer(editFallback: true)
+    }
+
+    private func retryUnreadableBuffer(editFallback: Bool) throws {
         let previous = store.deferredWindows
+        store.deferredWindows = []
         defer { store.deferredWindows = previous }
         let url = try file("story.txt", Data("on disk".utf8))
         var backup: URL!
+        var original = Data()
         let damaged = Data([0xff, 0x80, 0x41])
         try quitAndRelaunch(before: { c in
             append(" with changes", to: try XCTUnwrap(c.open(url: url)))
         }, betweenLaunches: {
             let name = try XCTUnwrap(store.load()?.windows.first?.groups.first?.tabs.first?.buffer)
             backup = store.bufferDirectory.appendingPathComponent(name)
+            original = try Data(contentsOf: backup)
             try damaged.write(to: backup)
         }, after: { c in
-            XCTAssertEqual(c.activeDocument?.string as String?, "on disk")
+            let live = try XCTUnwrap(c.activeDocument)
+            XCTAssertEqual(live.string as String, "on disk")
             store.stateProvider = { [c.sessionState()] }
             try store.saveNow(synchronously: true).get()
             XCTAssertEqual(try Data(contentsOf: backup), damaged)
             let held = try XCTUnwrap(store.load()?.windows.first { $0.deferred == true })
             XCTAssertEqual(held.groups.first?.tabs.first?.buffer, backup.lastPathComponent)
+
+            let failed = MainWindowController()
+            defer { close(failed) }
+            // Exercise both corrupt data and a temporarily absent backup on retry.
+            if editFallback { try FileManager.default.removeItem(at: backup) }
+            XCTAssertEqual(store.deferredWindows.count, 1)
+            failed.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+            try store.saveNow(synchronously: true).get()
+            XCTAssertEqual(store.deferredWindows.count, 1)
+            if !editFallback { XCTAssertEqual(try Data(contentsOf: backup), damaged) }
+
+            if editFallback { append(" with newer edits", to: live) }
+            try original.write(to: backup)
+            let retry = MainWindowController()
+            defer { close(retry) }
+            retry.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+            let recovered = try XCTUnwrap(retry.activeDocument)
+            XCTAssertEqual(recovered.string as String, "on disk with changes")
+            XCTAssertTrue(recovered.isDirty)
+            if editFallback {
+                XCTAssertEqual(live.string as String, "on disk with newer edits")
+                XCTAssertNil(recovered.url)
+            } else {
+                XCTAssertTrue(live === recovered)
+            }
+            XCTAssertTrue(store.deferredWindows.isEmpty)
+            store.stateProvider = { [c.sessionState(), retry.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+            let saved = try XCTUnwrap(store.load())
+            let names = saved.windows.flatMap(\.groups).flatMap(\.tabs).compactMap(\.buffer)
+            let texts = try Set(names.map { try String(contentsOf: store.bufferDirectory.appendingPathComponent($0), encoding: .utf8) })
+            XCTAssertTrue(texts.contains("on disk with changes"))
+            if editFallback { XCTAssertTrue(texts.contains("on disk with newer edits")) }
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "on disk")
         })
     }
 
