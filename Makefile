@@ -1,12 +1,15 @@
 APP := build/Release/Tovri.app
 
-.PHONY: build debug run test check package icon clean
+.PHONY: build debug dev run test check package icon clean
 
 build:
 	@scripts/build.sh
 
 debug:
 	@scripts/build.sh --debug
+
+dev:
+	@scripts/build.sh --dev
 
 run: build
 	@open $(APP)

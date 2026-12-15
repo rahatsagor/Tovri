@@ -30,6 +30,7 @@ Dependabot proposing updates weekly.
 
 ```sh
 make debug        # build/Debug/Tovri.app
+make dev          # build/Dev/Tovri Dev.app (isolated, optimized local build)
 make              # build/Release/Tovri.app
 make run          # build the release app and open it
 make test         # swift test
@@ -37,9 +38,14 @@ make check        # release-tooling lint/typecheck/tests + swift test
 make package      # dist/Tovri-<version>.dmg and .zip
 ```
 
-The Makefile calls `scripts/build.sh`, which takes `--debug`,
+The Makefile calls `scripts/build.sh`, which takes `--debug`, `--dev`,
 `--version 1.2.3` and `--output-dir <dir>`. You can also open `Package.swift`
 in Xcode to edit and run the tests there.
+
+Use `make dev` to test alongside the installed app. Tovri Dev has its own
+preferences, session, themes and history (`~/Library/Application Support/Tovri Dev`).
+It doesn't register file types or URL handlers, bundle the command-line
+launcher or check for updates. Edits to files you open still affect those files.
 
 Debug builds and builds without an update key never check for updates, so a
 copy you built can't replace itself with a release.

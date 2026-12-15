@@ -436,6 +436,7 @@ struct FilesSettings: View {
                     Text("“tovri” command")
                     Text(integration.commandLinePath.map { "Installed at \($0)" } ?? "Open files and folders from Terminal: tovri file.txt:12")
                 }
+                .disabled(AppRuntime.isDevBuild)
                 LabeledContent {
                     if !integration.isDefaultEditor {
                         Button("Make Default…") { integration.makeDefaultEditor() }
@@ -444,6 +445,7 @@ struct FilesSettings: View {
                     Text("Default editor")
                     Text(defaultEditorStatus)
                 }
+                .disabled(AppRuntime.isDevBuild)
             }
             .onAppear { integration.refresh() }
             Section("Saving") {

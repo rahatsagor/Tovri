@@ -691,10 +691,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             (menu?.items ?? []).flatMap { ($0.action == action ? [$0] : []) + items(action, in: $0.submenu) }
         }
         for item in items(#selector(installCommandLineTool(_:)), in: NSApp.mainMenu) {
+            item.isHidden = AppRuntime.isDevBuild
             item.title = integration.commandLinePath == nil ? "Install “tovri” Command…" : "Uninstall “tovri” Command…"
         }
         for item in items(#selector(makeDefaultEditor(_:)), in: NSApp.mainMenu) {
-            item.isHidden = integration.isDefaultEditor
+            item.isHidden = AppRuntime.isDevBuild || integration.isDefaultEditor
         }
     }
 

@@ -3,6 +3,7 @@ import AppKit
 /// Process-scoped runtime environment so XCTest runs never mutate live user preferences,
 /// Application Support files, system recent documents, or the shared macOS pasteboard.
 enum AppRuntime {
+    static let isDevBuild = Bundle.main.bundleIdentifier == "app.tovri.Tovri.dev"
     static let isRunningTests: Bool = NSClassFromString("XCTestCase") != nil
     static let testSuiteName: String = "app.tovri.tests.\(getpid())"
 
@@ -28,8 +29,9 @@ enum AppRuntime {
 
     static let supportDirectory: URL = {
         guard isRunningTests else {
+            let folder = isDevBuild ? "Tovri Dev" : "Tovri"
             return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("Tovri", isDirectory: true)
+                .appendingPathComponent(folder, isDirectory: true)
         }
         _ = installTestCleanup
         let url = URL(fileURLWithPath: "/tmp", isDirectory: true)

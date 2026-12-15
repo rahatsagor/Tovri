@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds Tovri.app (arm64) into build/Release/, build/Debug/, or a custom --output-dir.
 #
-#   scripts/build.sh [--version 1.2.3] [--debug] [--output-dir DIR]
+#   scripts/build.sh [--version 1.2.3] [--debug] [--dev] [--output-dir DIR]
+#   --dev makes an isolated Tovri Dev.app with separate preferences and session data.
 #
 # Environment:
 #   TOVRI_SIGN_IDENTITY  Code signing identity name. Defaults to "Tovri Self-Signed"
@@ -14,6 +15,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 CONFIGURATION=Release
+APP_NAME=Tovri
 VERSION=""
 OUTPUT_DIR=""
 
@@ -23,6 +25,7 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "error: --version needs a value, like 1.2.3" >&2; exit 2; }
             VERSION="${2#v}"; shift 2 ;;
         --debug) CONFIGURATION=Debug; shift ;;
+        --dev) APP_NAME="Tovri Dev"; shift ;;
         --output-dir)
             [[ $# -ge 2 && -n "$2" ]] || { echo "error: --output-dir needs a directory path" >&2; exit 2; }
             mkdir -p "$2"
@@ -44,6 +47,7 @@ fi
 BUILD=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
 
 UPDATE_KEY="${TOVRI_UPDATE_KEY:-}"
+if [[ "$APP_NAME" == "Tovri Dev" ]]; then UPDATE_KEY=""; fi
 if [[ -n "$UPDATE_KEY" ]]; then
     if [[ ! "$UPDATE_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || [[ "$(printf '%s' "$UPDATE_KEY" | base64 -D | wc -c | tr -d ' ')" != 32 ]]; then
         echo "error: TOVRI_UPDATE_KEY must be the base64 Sparkle public key from generate_keys -p" >&2
@@ -65,6 +69,7 @@ else
     mkdir -p build
     LOG="$ROOT/build/swift-build.log"
     OUT="$ROOT/build/$CONFIGURATION"
+    if [[ "$APP_NAME" == "Tovri Dev" ]]; then OUT="$ROOT/build/Dev"; fi
     mkdir -p "$OUT"
 fi
 if [[ ! -f Resources/AppIcon.icns ]] || [[ scripts/make-icon.swift -nt Resources/AppIcon.icns ]]; then
@@ -83,17 +88,28 @@ BIN_DIR="$(swift build -c "$SWIFT_CONFIG" --arch arm64 --show-bin-path)"
 
 STAGING="$(mktemp -d "$OUT/.tovri-build.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
-APP="$STAGING/Tovri.app"
+APP="$STAGING/$APP_NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN_DIR/Tovri" "$APP/Contents/MacOS/Tovri"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-cp scripts/tovri "$APP/Contents/Resources/tovri"
-chmod +x "$APP/Contents/Resources/tovri"
+if [[ "$APP_NAME" == "Tovri" ]]; then
+    cp scripts/tovri "$APP/Contents/Resources/tovri"
+    chmod +x "$APP/Contents/Resources/tovri"
+fi
 # ditto keeps the framework's Versions/Current symlinks intact.
 ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 
 PLIST="$APP/Contents/Info.plist"
+if [[ "$APP_NAME" == "Tovri Dev" ]]; then
+    plutil -replace CFBundleIdentifier -string app.tovri.Tovri.dev "$PLIST"
+    plutil -replace CFBundleName -string "$APP_NAME" "$PLIST"
+    plutil -replace CFBundleDisplayName -string "$APP_NAME" "$PLIST"
+    # Leave the installed editor's file associations and tovri: links alone.
+    plutil -remove CFBundleURLTypes "$PLIST"
+    plutil -remove CFBundleDocumentTypes "$PLIST"
+    plutil -remove UTImportedTypeDeclarations "$PLIST"
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $UPDATE_KEY" "$PLIST"
@@ -161,7 +177,7 @@ for bin in \
     "$SPARKLE/XPCServices/Downloader.xpc/Contents/MacOS/Downloader" \
     "$SPARKLE/XPCServices/Installer.xpc/Contents/MacOS/Installer"; do
     [[ -f "$bin" ]] || continue
-    if lipo -info "$bin" 2>/dev/null | grep -q "Non-fat file:.*arm64"; then
+    if grep -q "Non-fat file:.*arm64" <<<"$(lipo -info "$bin" 2>/dev/null)"; then
         continue
     fi
     lipo -extract arm64 "$bin" -output "$bin.arm64"
@@ -183,9 +199,9 @@ sign --options runtime "$APP/Contents/Frameworks/Sparkle.framework"
 sign --options runtime --entitlements "$ROOT/Resources/Tovri.entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
 
-rm -rf "$OUT/Tovri.app"
-mv "$APP" "$OUT/Tovri.app"
-APP="$OUT/Tovri.app"
+rm -rf "$OUT/$APP_NAME.app"
+mv "$APP" "$OUT/$APP_NAME.app"
+APP="$OUT/$APP_NAME.app"
 echo "==> $APP ($(du -sh "$APP" | cut -f1))"
 echo "    signed with: $IDENTITY"
 if [[ -z "$UPDATE_KEY" ]]; then
