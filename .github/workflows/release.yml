@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v1.2.0 after adding a `## [1.2.0]` section to CHANGELOG.md.
+# Run from main after updating Info.plist and CHANGELOG.md. Never push a release tag.
 #
 # Repository settings (Settings → Secrets and variables → Actions):
 #   SPARKLE_PUBLIC_KEY         variable, required: Sparkle EdDSA public key
@@ -9,8 +9,16 @@ name: Release
 #   SIGNING_IDENTITY_PASSWORD  secret               scripts/make-signing-identity.sh --export
 #   HOMEBREW_TAP_TOKEN         secret, optional: write access to rahatsagor/homebrew-tap
 on:
-  push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version in Info.plist and CHANGELOG.md (for example 1.2.0)"
+        type: string
+        required: true
+      publish:
+        description: "Publish and create the tag after all checks pass"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,6 +34,7 @@ concurrency:
 jobs:
   checks:
     name: Validate release
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
 
   release:
@@ -52,12 +61,12 @@ jobs:
       - name: Check release settings
         id: version
         env:
+          VERSION: ${{ inputs.version }}
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           P12: ${{ secrets.SIGNING_IDENTITY_P12 }}
           P12_PASSWORD: ${{ secrets.SIGNING_IDENTITY_PASSWORD }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
           bun scripts/release-notes.ts check "$VERSION"
           bun scripts/release-notes.ts check-keys
           if [[ -z "$P12" || -z "$P12_PASSWORD" ]]; then
@@ -140,51 +149,41 @@ jobs:
           shasum -a 256 "Tovri-$VERSION.zip" "Tovri-$VERSION.dmg" Tovri.dmg appcast.xml > SHA256SUMS
           shasum -a 256 -c SHA256SUMS
 
+      - name: Prepare and check Homebrew cask
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          SHA256="$(shasum -a 256 "dist/Tovri-$VERSION.zip" | cut -d' ' -f1)"
+          CASK="$RUNNER_TEMP/tovri.rb"
+          sed -e "s/{{VERSION}}/$VERSION/" -e "s/{{SHA256}}/$SHA256/" packaging/homebrew/tovri.rb \
+            | sed '1,2d' > "$CASK"
+          ruby -c "$CASK"
+          grep -Fxq "  version \"$VERSION\"" "$CASK"
+          grep -Fxq "  sha256 \"$SHA256\"" "$CASK"
+
       - name: Attest build provenance
+        if: inputs.publish
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/SHA256SUMS
 
-      - name: Publish release
+      - name: Upload verified draft and publish the tested commit
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          # Upload every file to a draft (idempotently on workflow re-runs) before publishing.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" \
-              --title "Tovri $VERSION" \
-              --notes-file "$RUNNER_TEMP/notes.md"
-            gh release upload "$GITHUB_REF_NAME" --clobber \
-              "dist/Tovri-$VERSION.zip" \
-              "dist/Tovri-$VERSION.dmg" \
-              dist/Tovri.dmg \
-              dist/appcast.xml \
-              dist/SHA256SUMS
-          else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
-              --title "Tovri $VERSION" \
-              --notes-file "$RUNNER_TEMP/notes.md" \
-              "dist/Tovri-$VERSION.zip" \
-              "dist/Tovri-$VERSION.dmg" \
-              dist/Tovri.dmg \
-              dist/appcast.xml \
-              dist/SHA256SUMS
-          fi
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+        run: bash scripts/publish-release.sh
 
       - name: Update Homebrew tap
-        if: env.HAS_TAP_TOKEN == 'true'
+        if: inputs.publish && env.HAS_TAP_TOKEN == 'true'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          SHA256="$(shasum -a 256 "dist/Tovri-$VERSION.zip" | cut -d' ' -f1)"
           TAP="$RUNNER_TEMP/homebrew-tap"
           gh repo clone rahatsagor/homebrew-tap "$TAP" -- --depth 1
           mkdir -p "$TAP/Casks"
-          sed -e "s/{{VERSION}}/$VERSION/" -e "s/{{SHA256}}/$SHA256/" packaging/homebrew/tovri.rb \
-            | sed '1,2d' > "$TAP/Casks/tovri.rb"
+          cp "$RUNNER_TEMP/tovri.rb" "$TAP/Casks/tovri.rb"
           cd "$TAP"
           gh auth setup-git
           git config user.name "github-actions[bot]"

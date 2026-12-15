@@ -197,11 +197,28 @@ shellcheck scripts/*.sh scripts/tovri   # if you changed a shell script
 - **Write for the person using the app.** Messages say what happened and what
   to do next, without jargon.
 
-Tagged releases run the same CI checks before building and packaging the
-app. Publishing requires matching Sparkle keys and the permanent code signing
-identity configured in GitHub Actions; local builds and forks do not need
-release secrets. Downloads become public only after the draft release has all
-its files.
+## Publishing a release
+
+1. Run `scripts/bump-version.sh 1.2.3` with the intended version and add
+   the corresponding dated section and comparison link to `CHANGELOG.md`.
+   Merge those changes into `main`. Leave tag creation to the workflow.
+2. In **Actions → Release → Run workflow**, select `main` and enter the
+   version without a leading `v`. The default run validates the build without
+   publishing. Enable **Publish** to run the checks and ship in one run.
+3. The workflow runs CI, signs the app, verifies the packages and Sparkle
+   feed, and checks the Homebrew cask. Publication also attests the files
+   and verifies the draft's uploaded checksums. Publishing creates the tag
+   at the tested commit. Homebrew updates afterward.
+
+If a check fails, fix it on `main` and start a new run with the same version.
+An interrupted upload can resume from its draft. If `main` advances before
+publication, start a new run to test the new commit. Existing tags and
+published releases are never replaced. If only the Homebrew push fails,
+repair the tap using the published ZIP checksum.
+
+Release runs require matching Sparkle keys and the permanent signing
+identity configured in GitHub Actions. Local builds and forks do not need
+release secrets.
 
 By contributing, you agree that your contributions are released under the
 [GNU Affero General Public License v3.0](LICENSE), like the rest of Tovri.

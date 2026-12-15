@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   # Every commit on main keeps its result; superseded pull request runs are cancelled.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

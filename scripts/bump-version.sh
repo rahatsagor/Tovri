@@ -24,6 +24,6 @@ plutil -lint "$PLIST" >/dev/null
 }
 
 if ! grep -q "^## \[$VERSION\]" "$ROOT/CHANGELOG.md"; then
-    echo "note: add a '## [$VERSION]' section to CHANGELOG.md before tagging."
+    echo "note: add a '## [$VERSION]' section to CHANGELOG.md before running the Release workflow."
 fi
 echo "Version set to $VERSION."
