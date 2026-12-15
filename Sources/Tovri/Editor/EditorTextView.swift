@@ -293,16 +293,19 @@ final class EditorTextView: NSTextView {
         let settings = Settings.shared
         if let bands = lineBands { drawLineBands(bands, in: rect, theme: theme) }
 
-        if settings.highlightCurrentLine {
+        let visible = extraSelections.isEmpty ? nil : visibleCharacterRange
+        if settings.highlightCurrentLine && extraSelections.count < 500 {
             theme.lineHighlight.setFill()
-            let sels = allSelections
-            if sels.count <= 500 {
-                var lastLineY: CGFloat = -1
-                for r in sels where r.length == 0 {
-                    let lr = lineRect(forCharacter: r.location)
-                    if lr.minY != lastLineY && lr.intersects(rect) { lr.fill() }
-                    lastLineY = lr.minY
-                }
+            var lastLineY: CGFloat = -1
+            // Include the entire first and last logical lines when only part of a wrap is visible.
+            let start = visible.map { document.lines.start(of: document.lines.line(containing: $0.location)) } ?? 0
+            let lastVisibleLine = visible.map { document.lines.line(containing: NSMaxRange($0)) }
+            for r in allSelections where r.length == 0 {
+                if r.location < start { continue }
+                if let lastVisibleLine, document.lines.line(containing: r.location) > lastVisibleLine { break }
+                let lr = lineRect(forCharacter: r.location)
+                if lr.minY != lastLineY && lr.intersects(rect) { lr.fill() }
+                lastLineY = lr.minY
             }
         }
 
@@ -334,11 +337,13 @@ final class EditorTextView: NSTextView {
             }
         }
 
-        if !extraSelections.isEmpty {
+        if let visible {
             let color = window?.isKeyWindow == true ? theme.selection : theme.inactiveSelection
             color.setFill()
-            for r in extraSelections where r.length > 0 && NSMaxRange(r) <= docLength {
-                for box in rects(for: r) where box.intersects(rect) { box.fill() }
+            for r in extraSelections(touching: visible) {
+                let clipped = NSIntersectionRange(r, visible)
+                guard clipped.length > 0 else { continue }
+                for box in rects(for: clipped) where box.intersects(rect) { box.fill() }
             }
         }
 
@@ -500,25 +505,21 @@ final class EditorTextView: NSTextView {
         super.draw(dirtyRect)
         guard !extraSelections.isEmpty, extraCaretsVisible, window?.isKeyWindow == true, window?.firstResponder === self else { return }
         ThemeManager.shared.active.caret.setFill()
-        for r in extraSelections {
-            let cr = caretRect(at: r.length == 0 ? r.location : NSMaxRange(r))
+        for r in visibleExtraCarets {
+            let cr = caretRect(at: NSMaxRange(r))
             if cr.intersects(dirtyRect) { cr.fill() }
         }
     }
 
-    private var lastLineHighlightRects: [NSRect] = []
+    private var lastLineHighlightRect: NSRect?
 
-    /// Redraws only the previously and currently highlighted lines instead of the whole viewport.
+    /// Redraw just the previous and current line for a single caret. With multiple carets,
+    /// redrawing the viewport avoids forcing layout for distant lines.
     func invalidateCurrentLineHighlights() {
-        let sels = allSelections
-        var rects: [NSRect] = []
-        if sels.count <= 64 {
-            for r in sels { rects.append(lineRect(forCharacter: r.location)) }
-        } else {
-            rects = [visibleRect]
-        }
-        for r in lastLineHighlightRects + rects { setNeedsDisplay(r) }
-        lastLineHighlightRects = rects
+        if let lastLineHighlightRect { setNeedsDisplay(lastLineHighlightRect) }
+        let rect = extraSelections.isEmpty ? lineRect(forCharacter: selectedRange().location) : visibleRect
+        setNeedsDisplay(rect)
+        lastLineHighlightRect = rect
     }
 
     func setFindMatches(_ matches: [NSRange], current: NSRange?) {
@@ -568,6 +569,22 @@ final class EditorTextView: NSTextView {
     }
 
     // MARK: Multiple selections
+
+    /// Selections are sorted and disjoint. Include both edges for zero-width carets,
+    /// and a selection starting above the viewport if it continues onto the screen.
+    func extraSelections(touching visible: NSRange) -> ArraySlice<NSRange> {
+        var lo = 0, hi = extraSelections.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if NSMaxRange(extraSelections[mid]) < visible.location { lo = mid + 1 } else { hi = mid }
+        }
+        return extraSelections[lo...].prefix { $0.location <= NSMaxRange(visible) }
+    }
+
+    private var visibleExtraCarets: ArraySlice<NSRange> {
+        let visible = visibleCharacterRange
+        return extraSelections(touching: visible).prefix { NSMaxRange($0) <= NSMaxRange(visible) }
+    }
 
     var allSelections: [NSRange] {
         let primary = selectedRange()
@@ -671,10 +688,10 @@ final class EditorTextView: NSTextView {
         } else if blinkTimer == nil {
             extraCaretsVisible = true
             let t = Timer(timeInterval: 0.55, repeats: true) { [weak self] _ in
-                guard let self else { return }
+                guard let self, self.window?.isKeyWindow == true, self.window?.firstResponder === self else { return }
                 self.extraCaretsVisible.toggle()
-                for r in self.extraSelections {
-                    self.setNeedsDisplay(self.caretRect(at: r.length == 0 ? r.location : NSMaxRange(r)).insetBy(dx: -1, dy: 0))
+                for r in self.visibleExtraCarets {
+                    self.setNeedsDisplay(self.caretRect(at: NSMaxRange(r)).insetBy(dx: -1, dy: 0))
                 }
             }
             RunLoop.main.add(t, forMode: .common)
@@ -779,12 +796,7 @@ final class EditorTextView: NSTextView {
             }
             setAllSelections(sels)
         case .preserve:
-            let sels = oldSelections.map { r -> NSRange in
-                let a = EditorTextView.map(r.location, through: logicalEdits)
-                let b = EditorTextView.map(NSMaxRange(r), through: logicalEdits)
-                return NSRange(location: a, length: max(0, b - a))
-            }
-            setAllSelections(sels, scroll: false)
+            setAllSelections(EditorTextView.mapSelections(oldSelections, through: logicalEdits), scroll: false)
         case .custom(let sels):
             setAllSelections(sels)
         case .none:
@@ -828,18 +840,26 @@ final class EditorTextView: NSTextView {
         return out
     }
 
-    static func map(_ p: Int, through edits: [TextEdit]) -> Int {
+    /// Both lists are in document order, so each edit only needs to be passed once,
+    /// even when a command like Indent touches thousands of selections.
+    private static func mapSelections(_ selections: [NSRange], through edits: [TextEdit]) -> [NSRange] {
+        var i = 0
         var delta = 0
-        for e in edits {
-            if e.range.location > p { break }
-            let end = NSMaxRange(e.range)
-            if end <= p {
+        func offset(_ p: Int) -> Int {
+            while i < edits.count && edits[i].range.location <= p {
+                let e = edits[i]
+                if NSMaxRange(e.range) > p {
+                    return e.range.location + delta + min(p - e.range.location, e.text.utf16.count)
+                }
                 delta += e.text.utf16.count - e.range.length
-            } else {
-                return e.range.location + delta + min(p - e.range.location, e.text.utf16.count)
+                i += 1
             }
+            return p + delta
         }
-        return p + delta
+        return selections.map { range in
+            let start = offset(range.location)
+            return NSRange(location: start, length: offset(NSMaxRange(range)) - start)
+        }
     }
 
     func replace(_ range: NSRange, with string: String, select: NSRange? = nil) {

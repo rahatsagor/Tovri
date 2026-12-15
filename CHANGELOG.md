@@ -11,6 +11,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Editing thousands of selections is faster.** Tovri draws just the
+  selections and cursors on screen, and commands like Indent keep track of
+  them in one pass.
 - **Word wrap is much faster with the minimap showing.** Typing in a wrapped
   file takes about a quarter of the time it did, scrolling no longer lays the
   text out again, and typing at the end of a 2 MB line (a minified file)

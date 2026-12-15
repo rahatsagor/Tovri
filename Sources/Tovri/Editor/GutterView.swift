@@ -75,13 +75,12 @@ final class GutterView: NSView {
         let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
 
         var activeLines = Set<Int>()
-        let sels = tv.allSelections
-        if sels.count < 2000 {
-            for r in sels {
-                let a = lines.line(containing: r.location)
-                let b = lines.line(containing: NSMaxRange(r))
-                for l in a...min(b, a + 2000) { activeLines.insert(l) }
-            }
+        let sels = tv.extraSelections.count + 1 < 2000 ? tv.allSelections : []
+        let highlightCarets = Settings.shared.highlightCurrentLine && sels.allSatisfy { $0.length == 0 }
+        for r in sels {
+            let a = lines.line(containing: r.location)
+            let b = lines.line(containing: NSMaxRange(r))
+            for l in a...min(b, a + 2000) { activeLines.insert(l) }
         }
 
         let theme2 = theme
@@ -155,7 +154,7 @@ final class GutterView: NSView {
             }
             if y + frag.height >= dirtyRect.minY {
                 let isActive = activeLines.contains(line)
-                if numbers && isActive && Settings.shared.highlightCurrentLine && sels.allSatisfy({ $0.length == 0 }) {
+                if numbers && isActive && highlightCarets {
                     theme2.lineHighlight.setFill()
                     NSRect(x: 0, y: y, width: bounds.width, height: frag.height).fill()
                 }

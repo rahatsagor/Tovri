@@ -28,6 +28,21 @@ final class EditorGeometryTests: XCTestCase {
         }
     }
 
+    func testExtraSelectionsIncludeSpanningTextAndCaretsAtBothViewportEdges() {
+        withEditor(String(repeating: "line\n", count: 200)) { editor in
+            let tv = editor.textView
+            let spanning = NSRange(location: 25, length: 50)
+            let caret = NSRange(location: 90, length: 0)
+            let final = NSRange(location: editor.document.length, length: 0)
+            tv.setAllSelections([NSRange(location: 0, length: 0), NSRange(location: 5, length: 2),
+                                 spanning, caret, final], primaryLocation: 0, scroll: false)
+            XCTAssertEqual(Array(tv.extraSelections(touching: NSRange(location: 40, length: 10))), [spanning])
+            XCTAssertEqual(Array(tv.extraSelections(touching: NSRange(location: 80, length: 10))), [caret])
+            XCTAssertEqual(Array(tv.extraSelections(touching: NSRange(location: 90, length: 10))), [caret])
+            XCTAssertEqual(Array(tv.extraSelections(touching: final)), [final])
+        }
+    }
+
     func testDeletingLongDocumentRemovesStaleScrollSpace() {
         withEditor(String(repeating: "line\n", count: 200)) { editor in
             XCTAssertGreaterThan(editor.textView.frame.height, 700)

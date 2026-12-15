@@ -205,6 +205,29 @@ final class EditorCoreRegressionTests: XCTestCase {
         for r in e.textView.allSelections where r.length > 0 { XCTAssertEqual(s.substring(with: r), "de") }
     }
 
+    func testPreservedSelectionsInsideAndBetweenEditsSurviveUndoAndRedo() {
+        let e = makeEditor("0123456789abc")
+        defer { e.close() }
+        let tv = e.textView
+        let before = [NSRange(location: 0, length: 1), NSRange(location: 2, length: 2), NSRange(location: 6, length: 0),
+                      NSRange(location: 8, length: 2), NSRange(location: 12, length: 0)]
+        let after = [NSRange(location: 1, length: 1), NSRange(location: 3, length: 1), NSRange(location: 6, length: 0),
+                     NSRange(location: 8, length: 4), NSRange(location: 13, length: 0)]
+        tv.setAllSelections(before)
+        tv.performEdits([
+            TextEdit(NSRange(location: 0, length: 0), "_"),
+            TextEdit(NSRange(location: 2, length: 4), "x"),
+            TextEdit(NSRange(location: 6, length: 0), "\u{1F600}"),
+            TextEdit(NSRange(location: 8, length: 1), "abc"),
+            TextEdit(NSRange(location: 10, length: 1), ""),
+        ], selection: .preserve)
+        XCTAssertEqual(tv.allSelections, after)
+        e.document.undoManager.undo()
+        XCTAssertEqual(tv.allSelections, before)
+        e.document.undoManager.redo()
+        XCTAssertEqual(tv.allSelections, after)
+    }
+
     func testInsertLineBeforeKeepsEveryCaretWhenInsertionsShareAnOffset() {
         let e = makeEditor("abc\n")
         defer { e.close() }

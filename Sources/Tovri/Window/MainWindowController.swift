@@ -513,14 +513,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         }
         let doc = e.document
         let tv = e.textView
-        let sels = tv.allSelections
         let primary = tv.selectedRange()
         let line = doc.lines.line(containing: primary.location)
         let lineStart = doc.lines.start(of: line)
         let col = tv.visualColumn(of: primary.location, lineStart: lineStart) + 1
         var pos = "Ln \(line + 1), Col \(col)"
-        if sels.count > 1 {
-            pos += "  ·  \(sels.count) selections"
+        if !tv.extraSelections.isEmpty {
+            pos += "  ·  \(tv.extraSelections.count + 1) selections"
         } else if primary.length > 0 {
             let lines = doc.lines.line(containing: NSMaxRange(primary)) - line + 1
             pos += "  ·  \(primary.length) selected" + (lines > 1 ? " (\(lines) lines)" : "")

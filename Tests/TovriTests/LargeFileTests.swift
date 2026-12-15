@@ -198,6 +198,22 @@ final class LargeFileTests: XCTestCase {
         }
     }
 
+    func testPaintingMultipleCursorsLeavesDistantLinesUnlaid() throws {
+        try withLargeEditor(String(repeating: "item = 42\n", count: 20_000)) { editor in
+            let tv = editor.textView
+            let lm = editor.layoutManager
+            let offscreen = editor.document.lines.start(of: 400)
+            XCTAssertLessThan(lm.firstUnlaidCharacterIndex(), offscreen)
+            let bitmap = try XCTUnwrap(tv.bitmapImageRepForCachingDisplay(in: tv.visibleRect))
+            for length in [0, 4] {
+                let ranges = (0..<500).map { NSRange(location: editor.document.lines.start(of: $0), length: length) }
+                tv.setAllSelections(ranges, primaryLocation: 0, scroll: false)
+                tv.cacheDisplay(in: tv.visibleRect, to: bitmap)
+                XCTAssertLessThan(lm.firstUnlaidCharacterIndex(), offscreen)
+            }
+        }
+    }
+
     func testOpeningALargeFileDoesNotLayOutTheWholeBuffer() {
         _ = NSApplication.shared
         let text = String(repeating: "let value = 42 // large-file fixture\n", count: 200_000)
@@ -222,6 +238,32 @@ final class LargeFileBenchmarkTests: XCTestCase {
     override class func setUp() {
         super.setUp()
         TestIsolationObserver.install()
+    }
+
+    func testManySelections() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TOVRI_RUN_BENCHMARKS"] == "1",
+                          "Set TOVRI_RUN_BENCHMARKS=1 to run the multi-selection benchmark")
+        _ = NSApplication.shared
+        let doc = Document(text: String(repeating: "item = 42\n", count: 100_000), name: "data.txt",
+                           language: LanguageRegistry.shared.plain)
+        let editor = EditorView(document: doc)
+        defer { editor.close() }
+        editor.frame = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        editor.setWordWrap(false)
+        editor.layoutSubtreeIfNeeded()
+        let tv = editor.textView
+        let selections = stride(from: 0, to: 100_000, by: 10).map { NSRange(location: doc.lines.start(of: $0), length: 4) }
+        tv.setAllSelections(selections, primaryLocation: 0, scroll: false)
+        let bitmap = try XCTUnwrap(tv.bitmapImageRepForCachingDisplay(in: tv.visibleRect))
+        let start = CACurrentMediaTime()
+        tv.cacheDisplay(in: tv.visibleRect, to: bitmap)
+        let painted = CACurrentMediaTime()
+        tv.indentLines(nil)
+        let edited = CACurrentMediaTime()
+        XCTAssertEqual(tv.allSelections.count, selections.count)
+        XCTAssertEqual(tv.allSelections.last?.location, doc.lines.start(of: 99_990) + tv.indentUnit.utf16.count)
+        print(String(format: "BENCHMARK 10k_selections_100k_lines viewport_ms=%.2f indent_ms=%.2f",
+                     (painted - start) * 1000, (edited - painted) * 1000))
     }
 
     func testLargeFileEntryPointBenchmarks() throws {
