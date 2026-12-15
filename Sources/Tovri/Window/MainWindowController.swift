@@ -2582,7 +2582,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
     }
 
     func restore(_ s: WindowSession) {
-        let bufferDirectory = SessionStore.shared.bufferDirectory
+        var unreadable: [TabSession] = []
         if !s.frame.isEmpty { window?.setFrame(NSRectFromString(s.frame), display: false) }
         sidebarVisible = s.sidebarVisible
         sidebarWidth = CGFloat(s.sidebarWidth)
@@ -2619,7 +2619,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                     if let le = t.lineEnding.flatMap(LineEnding.init(rawValue:)) { d.lineEnding = le }
                 }
                 var shown = d
-                if let b = t.buffer, let text = try? String(contentsOf: bufferDirectory.appendingPathComponent(b), encoding: .utf8) {
+                var recoveredText: String?
+                if let b = t.buffer {
+                    let backup = SessionStore.shared.bufferDirectory.appendingPathComponent(b)
+                    do { recoveredText = try String(contentsOf: backup, encoding: .utf8) }
+                    catch CocoaError.fileReadNoSuchFile { /* Fall back to the file on disk. */ }
+                    catch { unreadable.append(t) }
+                }
+                if let text = recoveredText {
                     // Another restored window, or a window still open, may already hold this file.
                     switch d.restoreDecision(forBackup: text, from: t.backupSource) {
                     case .apply:
@@ -2655,6 +2662,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         }
         activeGroupIndex = min(max(0, s.activeGroup), groups.count - 1)
         updateGroupFocus()
+        // Keep a reference so the next session save doesn't collect unreadable backups.
+        if !unreadable.isEmpty {
+            var retry = s
+            retry.groups = [GroupSession(tabs: unreadable, selected: 0)]
+            retry.activeGroup = 0
+            retry.layout = LayoutMode.single.rawValue
+            retry.deferred = true
+            retry.folder = nil
+            SessionStore.shared.deferredWindows.append(retry)
+            statusBar.flash("Couldn't read a backup. Retry from File > Reopen Closed Window.")
+        }
         rootView.needsLayout = true
         if s.fullScreen { DispatchQueue.main.async { self.window?.toggleFullScreen(nil) } }
     }

@@ -50,6 +50,8 @@ struct WindowSession: Codable {
     var fullScreen: Bool
     /// Closed with the close button and kept only so it can be reopened.
     var closed: Bool? = nil
+    /// Held back after an interrupted restore until explicitly reopened.
+    var deferred: Bool? = nil
 
     /// Hot exit stores a buffer only for edits that aren't saved to disk.
     var hasUnsavedChanges: Bool { groups.contains { $0.tabs.contains { $0.buffer != nil } } }
@@ -93,7 +95,23 @@ final class SessionStore {
     private static let largeBuffer = 4_000_000
     private var lastLargeWrite: [UUID: TimeInterval] = [:]
     private var deferredBackupDelay: TimeInterval?
+    var deferredWindows: [WindowSession] = []
+    private var needsManifestBackup = false
     var nowProvider: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    func windowsForLaunch(_ windows: [WindowSession], hold: Bool) -> [WindowSession] {
+        deferredWindows = windows.filter { $0.deferred == true }
+        var open = windows.filter { $0.deferred != true }
+        if !Settings.shared.restoreSession {
+            open = Settings.shared.hotExit ? Self.hotExitOnlyWindows(from: open) : []
+        }
+        guard hold else { return open }
+        for var window in open {
+            window.deferred = true
+            deferredWindows.append(window)
+        }
+        return []
+    }
 
     lazy var directory: URL = AppRuntime.supportDirectory
 
@@ -192,7 +210,18 @@ final class SessionStore {
         let dir = bufferDirectory
         let file = sessionFile
         guard let provider = stateProvider else { return .success(()) }
-        guard Settings.shared.restoreSession || Settings.shared.hotExit else {
+        if needsManifestBackup {
+            // Retry on the next save if the volume was full or temporarily read-only.
+            do {
+                let backup = directory.appendingPathComponent("Unreadable-\(UUID().uuidString).json")
+                try FileManager.default.copyItem(at: file, to: backup)
+                needsManifestBackup = false
+            } catch CocoaError.fileReadNoSuchFile {
+                needsManifestBackup = false
+            } catch { return .failure(error) }
+        }
+        let savingOpenWindows = Settings.shared.restoreSession || Settings.shared.hotExit
+        guard savingOpenWindows || !deferredWindows.isEmpty else {
             pendingWrites = [:]
             writtenLock.lock()
             generation += 1
@@ -225,7 +254,7 @@ final class SessionStore {
         writtenLock.unlock()
         allowLarge = synchronously
         deferredBackupDelay = nil
-        var windows = provider()
+        var windows = savingOpenWindows ? provider() : []
         allowLarge = false
         // The last edit may be inside the throttle window. Don't require another keystroke
         // to back it up. A newer pass will have recalculated the earliest remaining delay.
@@ -238,12 +267,14 @@ final class SessionStore {
         if !Settings.shared.restoreSession && Settings.shared.hotExit {
             windows = SessionStore.hotExitOnlyWindows(from: windows)
         }
+        // Recovery snapshots are independent of preferences changed in a fresh window.
+        windows += deferredWindows
         let fm = FileManager.default
         let pendingNames = Set(pendingWrites.keys)
         writtenLock.lock()
         let inFlightNames = Set(inFlightBuffers.values)
         writtenLock.unlock()
-        for wi in windows.indices where windows[wi].closed == true {
+        for wi in windows.indices where windows[wi].closed == true || windows[wi].deferred == true {
             for gi in windows[wi].groups.indices {
                 for ti in windows[wi].groups[gi].tabs.indices {
                     if let buf = windows[wi].groups[gi].tabs[ti].buffer,
@@ -318,8 +349,17 @@ final class SessionStore {
     }
 
     func load() -> AppSession? {
-        guard let data = try? Data(contentsOf: sessionFile),
-              let session = try? JSONDecoder().decode(AppSession.self, from: data) else { return nil }
+        needsManifestBackup = false
+        let session: AppSession
+        do {
+            session = try JSONDecoder().decode(AppSession.self, from: Data(contentsOf: sessionFile))
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        } catch {
+            // Never replace the only copy of a damaged manifest on the next autosave.
+            needsManifestBackup = true
+            return nil
+        }
         writtenLock.lock()
         ownedBuffers.formUnion(session.windows.flatMap { w in w.groups.flatMap { g in g.tabs.compactMap { $0.buffer } } })
         writtenLock.unlock()

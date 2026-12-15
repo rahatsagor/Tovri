@@ -50,6 +50,52 @@ final class SessionPersistenceTests: XCTestCase {
         return store.bufferDirectory.appendingPathComponent(name)
     }
 
+    func testDeferredWindowRetainsUnsavedTextWhenRestoreIsDisabled() throws {
+        let doc = Document()
+        doc.restoreBuffer("recover me")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        let saved = try XCTUnwrap(store.load())
+        XCTAssertTrue(store.windowsForLaunch(saved.windows, hold: true).isEmpty)
+        store.stateProvider = { [] }
+        AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+        AppRuntime.defaults.set(false, forKey: Settings.Key.restoreSession)
+        try store.saveNow(synchronously: true).get()
+        XCTAssertEqual(store.load()?.windows.first?.deferred, true)
+        let restarted = try XCTUnwrap(store.load())
+        XCTAssertTrue(store.windowsForLaunch(restarted.windows, hold: false).isEmpty)
+        XCTAssertEqual(store.deferredWindows.count, 1)
+        XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8), "recover me")
+    }
+
+    func testMissingDeferredBackupDoesNotBlockNewWork() throws {
+        let doc = Document()
+        doc.restoreBuffer("first")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        let saved = try XCTUnwrap(store.load())
+        _ = store.windowsForLaunch(saved.windows, hold: true)
+        try FileManager.default.removeItem(at: savedBuffer())
+        let fresh = Document()
+        fresh.restoreBuffer("new work")
+        bind(fresh)
+        try store.saveNow(synchronously: true).get()
+        XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8), "new work")
+        XCTAssertNil(store.load()?.windows.last?.groups.first?.tabs.first?.buffer)
+    }
+
+    func testUnreadableSessionIsPreservedBeforeNextSave() throws {
+        let broken = Data("{\"windows\":[".utf8)
+        try broken.write(to: store.sessionFile)
+        XCTAssertNil(store.load())
+        store.stateProvider = { [] }
+        try store.saveNow(synchronously: true).get()
+        let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Unreadable-") }
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(backups.first)), broken)
+        XCTAssertNotNil(store.load())
+    }
+
     func testFailedBufferWriteIsReportedAndRetriedWithoutAnotherEdit() throws {
         let doc = Document()
         doc.restoreBuffer("unsaved work")

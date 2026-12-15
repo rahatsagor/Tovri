@@ -211,6 +211,28 @@ final class SessionRestoreTests: XCTestCase {
         })
     }
 
+    func testUnreadableBufferSurvivesNextSessionSave() throws {
+        let previous = store.deferredWindows
+        defer { store.deferredWindows = previous }
+        let url = try file("story.txt", Data("on disk".utf8))
+        var backup: URL!
+        let damaged = Data([0xff, 0x80, 0x41])
+        try quitAndRelaunch(before: { c in
+            append(" with changes", to: try XCTUnwrap(c.open(url: url)))
+        }, betweenLaunches: {
+            let name = try XCTUnwrap(store.load()?.windows.first?.groups.first?.tabs.first?.buffer)
+            backup = store.bufferDirectory.appendingPathComponent(name)
+            try damaged.write(to: backup)
+        }, after: { c in
+            XCTAssertEqual(c.activeDocument?.string as String?, "on disk")
+            store.stateProvider = { [c.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+            XCTAssertEqual(try Data(contentsOf: backup), damaged)
+            let held = try XCTUnwrap(store.load()?.windows.first { $0.deferred == true })
+            XCTAssertEqual(held.groups.first?.tabs.first?.buffer, backup.lastPathComponent)
+        })
+    }
+
     func testMissingBufferFilesRestoreWithoutCrashingOrLosingTheFile() throws {
         let url = try file("backed.txt", Data("on disk\n".utf8))
         var untitledName = ""

@@ -9,6 +9,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Start with a fresh window** by holding Option at launch. Recover saved
+  windows individually with File → Reopen Closed Window, including after an
+  interrupted startup.
+
 ### Changed
 
 - **Editing thousands of selections is faster.** Tovri draws just the
@@ -39,6 +45,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A missing recovery buffer no longer blocks backups of new work. Unreadable
+  backups stay available to retry, and Tovri keeps a copy of a damaged
+  session file before saving a new one.
 - **Large files get a backup even after you stop typing.** If the last edit
   came too soon after a backup, Tovri now backs it up when the wait ends.
   If the previous backup is missing, Tovri skips the wait.

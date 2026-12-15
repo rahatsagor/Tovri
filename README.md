@@ -238,6 +238,13 @@ removes it). Conflicts are flagged, and each binding can be reset.
 
 ## Troubleshooting
 
+**Tovri freezes while reopening a document.** Hold **Option** while starting
+Tovri to leave the previous windows closed. Use **File → Reopen Closed
+Window** to choose which window to recover first. Leave a problematic
+window closed while recovering the others. Tovri also holds windows back
+automatically if the previous launch stopped during the first few seconds
+of restoration.
+
 <details>
 <summary><strong>"Apple could not verify Tovri is free of malware"</strong></summary>
 <br />

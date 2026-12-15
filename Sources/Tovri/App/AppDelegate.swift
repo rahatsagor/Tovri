@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Windows closed with the close button, oldest first, so reopening (or the next launch)
     /// brings back their tabs and unsaved buffers the way Sublime Text does.
     private var closedWindows: [WindowSession] = []
+    private static let restoringKey = "restoringWindows"
     let recentMenu = NSMenu(title: "Open Recent")
 
     var activeController: MainWindowController? {
@@ -46,10 +47,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             MainMenu.rebuildThemeItems()
         }
 
-        SessionStore.shared.stateProvider = { [weak self] in
-            guard let self else { return [] }
-            return AppDelegate.sessionWindows(open: self.controllers.map { $0.sessionState() }, closed: self.closedWindows)
-        }
         NotificationCenter.default.addObserver(self, selector: #selector(documentChangedOnDisk(_:)), name: .documentFileDidChangeOnDisk, object: nil)
         AutoSave.shared.save = { [weak self] doc in
             guard let self, !self.isTerminating else { return }
@@ -59,9 +56,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
 
         let hasOpenablePending = pendingURLs.contains { $0.isFileURL || AppDelegate.isCommandOpenURL($0) }
-        if Settings.shared.restoreSession || Settings.shared.hotExit, let session = SessionStore.shared.load(), !session.windows.isEmpty {
-            var windows = session.windows
-            if !Settings.shared.restoreSession { windows = SessionStore.hotExitOnlyWindows(from: windows) }
+        var enteredRecovery = false
+        if let session = SessionStore.shared.load(), !session.windows.isEmpty {
+            let skip = NSEvent.modifierFlags.contains(.option) || AppRuntime.defaults.string(forKey: Self.restoringKey) != nil
+            let windows = SessionStore.shared.windowsForLaunch(session.windows, hold: skip)
+            enteredRecovery = skip && !SessionStore.shared.deferredWindows.isEmpty
+            if skip { AppRuntime.defaults.removeObject(forKey: Self.restoringKey) }
+            else if !windows.isEmpty { beginRestore() }
             for w in windows {
                 if AppDelegate.skipsAtLaunch(w, openingFiles: hasOpenablePending) {
                     closedWindows.append(w)
@@ -72,6 +73,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 c.rootView.layoutSubtreeIfNeeded()
                 c.showWindow(nil)
             }
+        }
+        SessionStore.shared.stateProvider = { [weak self] in
+            guard let self else { return [] }
+            return AppDelegate.sessionWindows(open: self.controllers.map { $0.sessionState() }, closed: self.closedWindows)
         }
         launched = true
         if !pendingURLs.isEmpty {
@@ -84,6 +89,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         for c in controllers where c.groups.allSatisfy({ $0.tabs.isEmpty }) && c.folderURL == nil { c.newTab(nil) }
         NSApp.activate(ignoringOtherApps: true)
+        if enteredRecovery {
+            let alert = NSAlert()
+            alert.messageText = "Previous windows are available for recovery"
+            alert.informativeText = "Tovri left these windows closed to avoid a startup problem. Use File > Reopen Closed Window to recover one window at a time, including unsaved text."
+            if let window = activeController?.window { alert.beginSheetModal(for: window) }
+        } else if !SessionStore.shared.deferredWindows.isEmpty {
+            activeController?.statusBar.flash("Recover previous windows from File > Reopen Closed Window")
+        }
 
         let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
             guard let self, !self.isTerminating else { return }
@@ -386,6 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AppRuntime.defaults.removeObject(forKey: Self.restoringKey)
         sessionTimer?.invalidate()
         WaitRegistry.shared.releaseAll()
     }
@@ -442,7 +456,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         return !c.allOpenDocuments().contains { $0.isDirty && WaitRegistry.shared.isWaiting(on: $0) }
     }
 
-    var canReopenClosedWindow: Bool { !closedWindows.isEmpty }
+    // Keep the marker through the first few layout and drawing passes.
+    private func beginRestore() {
+        let token = UUID().uuidString
+        AppRuntime.defaults.set(token, forKey: Self.restoringKey)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            if AppRuntime.defaults.string(forKey: Self.restoringKey) == token {
+                AppRuntime.defaults.removeObject(forKey: Self.restoringKey)
+            }
+        }
+    }
+
+    var canReopenClosedWindow: Bool { !closedWindows.isEmpty || !SessionStore.shared.deferredWindows.isEmpty }
 
     /// Remembers a window closed after its unsaved changes were saved or discarded, so Reopen
     /// Closed Window and the next launch bring back the files it showed and nothing unsaved.
@@ -468,7 +493,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @discardableResult
     @objc func reopenClosedWindow(_ sender: Any?) -> MainWindowController? {
-        guard let s = closedWindows.popLast() else { NSSound.beep(); return nil }
+        let store = SessionStore.shared
+        let s: WindowSession
+        if let closed = closedWindows.popLast() {
+            s = closed
+        } else if !store.deferredWindows.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Recover a window"
+            alert.informativeText = "Only the selected window will open. Other windows will stay available for later."
+            let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
+            for (i, window) in store.deferredWindows.enumerated() {
+                let tabs = window.groups.flatMap(\.tabs)
+                let label = tabs.first?.path.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    ?? tabs.first?.untitledName ?? window.folder ?? "Untitled"
+                picker.addItem(withTitle: "\(i + 1). \(label) (\(tabs.count) \(tabs.count == 1 ? "tab" : "tabs"))")
+            }
+            alert.accessoryView = picker
+            alert.addButton(withTitle: "Recover")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn, store.deferredWindows.indices.contains(picker.indexOfSelectedItem) else { return nil }
+            s = store.deferredWindows.remove(at: picker.indexOfSelectedItem)
+            beginRestore()
+        } else { NSSound.beep(); return nil }
         let c = restoreClosed(s)
         c.window?.makeKeyAndOrderFront(nil)
         SessionStore.shared.setNeedsSave()
