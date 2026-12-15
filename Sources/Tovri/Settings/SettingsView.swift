@@ -38,7 +38,7 @@ enum SettingsWindow {
             tabs.addTabViewItem(item)
         }
         add("Appearance", "paintpalette", AppearanceSettings(), height: 700)
-        add("Editor", "text.cursor", EditorSettings(), height: 720)
+        add("Editor", "text.cursor", EditorSettings(), height: 820)
         add("Files", "folder", FilesSettings(), height: 740)
         add("Git", "arrow.triangle.branch", GitSettings(), height: 440)
         add("Key Bindings", "keyboard", KeyBindingsSettings(), height: 600)
@@ -190,6 +190,8 @@ struct EditorSettings: View {
     @AppStorage(Settings.Key.highlightBrackets) private var brackets = true
     @AppStorage(Settings.Key.highlightOccurrences) private var occurrences = true
     @AppStorage(Settings.Key.spellCheckProse) private var spellCheck = true
+    @AppStorage(Settings.Key.smartQuotes) private var smartQuotes = false
+    @AppStorage(Settings.Key.smartDashes) private var smartDashes = false
     @AppStorage(Settings.Key.languageIndentation) private var languageIndentation = ""
     @State private var rulers = Settings.shared.rulersText
 
@@ -242,6 +244,8 @@ struct EditorSettings: View {
                 Toggle("Auto close brackets and quotes", isOn: $autoClose)
                 Toggle("Show completions while typing", isOn: $autoComplete)
                 Toggle("Check spelling in Markdown and plain text", isOn: $spellCheck)
+                Toggle("Smart quotes in plain text", isOn: $smartQuotes)
+                Toggle("Smart dashes in plain text", isOn: $smartDashes)
             }
         }
         .formStyle(.grouped)

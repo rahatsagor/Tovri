@@ -4,6 +4,7 @@ import XCTest
 
 final class EditorFeatureTests: XCTestCase {
     private let touchedKeys = [Settings.Key.rulers, Settings.Key.rulerColumn, Settings.Key.languageIndentation,
+                               Settings.Key.smartQuotes, Settings.Key.smartDashes,
                                Settings.Key.fontLigatures, Settings.Key.fontWeight, Settings.Key.autoSaveDelay]
 
     override func setUp() {
@@ -73,6 +74,29 @@ final class EditorFeatureTests: XCTestCase {
                 XCTAssertEqual(tv.string, text)
             }
         }
+    }
+
+    func testSmartPunctuationTurnsOffWhenSwitchingToCode() {
+        AppRuntime.defaults.set(true, forKey: Settings.Key.smartQuotes)
+        AppRuntime.defaults.set(true, forKey: Settings.Key.smartDashes)
+        let editor = EditorView(document: Document())
+        defer { editor.close() }
+        XCTAssertTrue(editor.textView.isAutomaticQuoteSubstitutionEnabled)
+        XCTAssertTrue(editor.textView.isAutomaticDashSubstitutionEnabled)
+        editor.document.setLanguage(LanguageRegistry.shared.language(id: "swift")!)
+        XCTAssertFalse(editor.textView.isAutomaticQuoteSubstitutionEnabled)
+        XCTAssertFalse(editor.textView.isAutomaticDashSubstitutionEnabled)
+    }
+
+    func testRenamingPlainTextToALogDisablesSmartPunctuation() throws {
+        AppRuntime.defaults.set(true, forKey: Settings.Key.smartQuotes)
+        let folder = try temporaryFolder()
+        let doc = Document(newFileAt: folder.appendingPathComponent("draft.txt"))
+        let editor = EditorView(document: doc)
+        defer { editor.close() }
+        XCTAssertTrue(editor.textView.isAutomaticQuoteSubstitutionEnabled)
+        doc.fileDidMove(to: folder.appendingPathComponent("draft.log"))
+        XCTAssertFalse(editor.textView.isAutomaticQuoteSubstitutionEnabled)
     }
 
     private func file(_ name: String, _ text: String, in dir: URL) throws -> URL {

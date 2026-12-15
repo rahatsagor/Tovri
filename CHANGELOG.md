@@ -14,6 +14,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Start with a fresh window** by holding Option at launch. Recover saved
   windows individually with File → Reopen Closed Window, including after an
   interrupted startup.
+- **Smart quotes and smart dashes** are available separately for plain
+  text. Both are off by default.
 
 ### Changed
 

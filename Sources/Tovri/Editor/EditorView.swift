@@ -84,6 +84,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
         nc.addObserver(self, selector: #selector(windowKeyChanged), name: NSWindow.didBecomeKeyNotification, object: nil)
         nc.addObserver(self, selector: #selector(windowKeyChanged), name: NSWindow.didResignKeyNotification, object: nil)
         nc.addObserver(self, selector: #selector(bookmarksChanged), name: .bookmarksDidChange, object: document)
+        nc.addObserver(self, selector: #selector(documentStateChanged), name: .documentStateDidChange, object: document)
 
         if document.length > 0 && hasVeryLongLines() { wordWrapOverride = true }
         applySettings()
@@ -742,8 +743,19 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
 
     private static let isRunningTests = NSClassFromString("XCTestCase") != nil
 
+    private var writingURL: URL?
+
+    @objc private func documentStateChanged() {
+        // A Save As or rename can change prose eligibility without changing the lexer.
+        if document.url != writingURL { updateSpellChecking() }
+    }
+
     /// Code is full of identifiers that aren't words, so only prose is checked.
     func updateSpellChecking() {
+        writingURL = document.url
+        let plain = document.isProse && document.language.id == "plain" && !document.isReadOnly
+        textView.isAutomaticQuoteSubstitutionEnabled = plain && Settings.shared.smartQuotes
+        textView.isAutomaticDashSubstitutionEnabled = plain && Settings.shared.smartDashes
         let on = !Self.isRunningTests && Settings.shared.spellCheckProse && document.isProse && !document.isReadOnly && document.length < 2_000_000
         if textView.isContinuousSpellCheckingEnabled != on { textView.isContinuousSpellCheckingEnabled = on }
     }

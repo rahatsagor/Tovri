@@ -986,6 +986,7 @@ final class EditorTextView: NSTextView {
 
     /// What typing `c` with auto-closing brackets does at `sel`.
     private func pairAction(_ c: UInt16, at sel: NSRange) -> PairAction {
+        if isAutomaticQuoteSubstitutionEnabled && (c == 34 || c == 39) { return .none }
         let loc = sel.location
         let next = char(NSMaxRange(sel))
         let closer = pairCloser(for: c)

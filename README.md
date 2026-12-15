@@ -170,6 +170,11 @@ the details.
 The [changelog](CHANGELOG.md) lists everything Tovri can do, release by
 release.
 
+## Writing in Tovri
+
+In **Settings → Editor**, you can turn on smart quotes and smart dashes for plain
+text. These use macOS substitutions and stay off in code and Markdown.
+
 ## Requirements
 
 - A Mac with Apple silicon, running macOS 14 Sonoma or later.
