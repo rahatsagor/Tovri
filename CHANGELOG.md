@@ -14,6 +14,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - **Start with a fresh window** by holding Option at launch. Recover saved
   windows individually with File → Reopen Closed Window, including after an
   interrupted startup.
+- **Pinch to zoom** around the text under the pointer. Press ⌘0 to reset.
 - **Highlight the word at the caret** elsewhere on screen without
   selecting it first. Turn this on in Editor settings.
 - **Choose a line-ending marker** or hide it while keeping spaces and tabs

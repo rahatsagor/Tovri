@@ -181,6 +181,10 @@ of the word at the caret** in Editor settings.
 With **Invisible characters** on, choose `¬`, `↵` or `¶` for line endings
 or hide them. The marks aren't part of your file.
 
+Pinch in the editor to change the font size across windows. The text under
+the pointer stays in view as lines rewrap. Press **⌘0** to reset the size.
+You can turn off pinch zoom in Editor settings.
+
 ## Requirements
 
 - A Mac with Apple silicon, running macOS 14 Sonoma or later.

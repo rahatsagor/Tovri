@@ -98,7 +98,7 @@ struct AppearanceSettings: View {
                 Picker("Weight", selection: $fontWeight) {
                     ForEach(Settings.FontWeight.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
                 }
-                Stepper(value: $fontSize, in: 8...36, step: 1) {
+                Stepper(value: $fontSize, in: 6...72, step: 1) {
                     HStack { Text("Size"); Spacer(); Text("\(Int(fontSize)) pt").foregroundStyle(.secondary) }
                 }
                 HStack {
@@ -192,6 +192,7 @@ struct EditorSettings: View {
     @AppStorage(Settings.Key.spellCheckProse) private var spellCheck = true
     @AppStorage(Settings.Key.smartQuotes) private var smartQuotes = false
     @AppStorage(Settings.Key.smartDashes) private var smartDashes = false
+    @AppStorage(Settings.Key.pinchZoom) private var pinchZoom = true
     @AppStorage(Settings.Key.highlightCaretWord) private var caretWord = false
     @AppStorage(Settings.Key.newlineSymbol) private var newlineSymbol = "¬"
     @AppStorage(Settings.Key.languageIndentation) private var languageIndentation = ""
@@ -236,6 +237,7 @@ struct EditorSettings: View {
                 Toggle("Highlight matching brackets", isOn: $brackets)
                 Toggle("Highlight occurrences of selection", isOn: $occurrences)
                 Toggle("Highlight other occurrences of the word at the caret", isOn: $caretWord)
+                Toggle("Pinch to change editor font size", isOn: $pinchZoom)
                 Toggle("Scroll past end", isOn: $scrollPastEnd)
                     .help("Adds space below the last line only when the file is taller than the editor.")
                 LabeledContent {

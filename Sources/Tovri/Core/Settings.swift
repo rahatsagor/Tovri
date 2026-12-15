@@ -100,6 +100,7 @@ final class Settings {
         static let smartQuotes = "smartQuotes"
         static let smartDashes = "smartDashes"
         static let highlightCaretWord = "highlightCaretWord"
+        static let pinchZoom = "pinchZoom"
         static let newlineSymbol = "newlineSymbol"
         static let markdownRemoteContent = "markdownRemoteContent"
         static let rulers = "rulers"
@@ -160,6 +161,7 @@ final class Settings {
         Key.smartQuotes: false,
         Key.smartDashes: false,
         Key.highlightCaretWord: false,
+        Key.pinchZoom: true,
         Key.newlineSymbol: "¬",
         Key.markdownRemoteContent: false,
         Key.rulers: "",
@@ -382,6 +384,7 @@ final class Settings {
     var smartQuotes: Bool { d.bool(forKey: Key.smartQuotes) }
     var smartDashes: Bool { d.bool(forKey: Key.smartDashes) }
     var highlightCaretWord: Bool { d.bool(forKey: Key.highlightCaretWord) }
+    var pinchZoom: Bool { d.bool(forKey: Key.pinchZoom) }
     var newlineSymbol: String {
         let symbol = d.string(forKey: Key.newlineSymbol) ?? "¬"
         return ["", "¬", "↵", "¶"].contains(symbol) ? symbol : "¬"

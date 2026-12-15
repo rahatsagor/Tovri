@@ -944,6 +944,32 @@ final class EditorTextView: NSTextView {
         sv.reflectScrolledClipView(clip)
     }
 
+    private var gestureSize: CGFloat?
+    private var zoomAnchor: ReadingAnchor?
+    private var initialSize: CGFloat?
+
+    override func magnify(with event: NSEvent) {
+        guard Settings.shared.pinchZoom else { super.magnify(with: event); return }
+        if event.phase == .began || gestureSize == nil {
+            initialSize = Settings.shared.fontSize
+            gestureSize = initialSize
+            zoomAnchor = readingAnchor(at: convert(event.locationInWindow, from: nil))
+        }
+        let size = min(72, max(6, (gestureSize ?? Settings.shared.fontSize) * (1 + event.magnification)))
+        gestureSize = size
+        let next = event.phase == .cancelled ? (initialSize ?? size) : size.rounded()
+        if next != Settings.shared.fontSize {
+            Settings.shared.fontSize = next
+            Settings.shared.reloadFromDefaults()
+            editor?.layoutSubtreeIfNeeded()
+            if let zoomAnchor { restoreReadingAnchor(zoomAnchor, horizontal: true) }
+        }
+        if event.phase == .cancelled || event.phase == .ended {
+            gestureSize = nil
+            zoomAnchor = nil
+        }
+    }
+
     // MARK: Typing
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {
