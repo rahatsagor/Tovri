@@ -2607,6 +2607,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                 ts.encodingDetected = d.url != nil && format.encodingWasDetected ? true : nil
                 ts.bookmarks = d.bookmarks.isEmpty ? nil : d.bookmarks.lines
                 if let buffer {
+                    ts.bufferIntegrity = SessionStore.shared.bufferIntegrity(for: d.id, named: buffer)
                     ts.diskStamp = d.lastReadDiskStamp
                     ts.diskFingerprint = d.lastReadDiskFingerprint
                     // Throttled large-buffer saves reuse an earlier written buffer; record its actual version.
@@ -2674,9 +2675,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                 var shown = d
                 var recoveredText: String?
                 if let b = t.buffer {
-                    let backup = SessionStore.shared.bufferDirectory.appendingPathComponent(b)
                     // Even a missing file can return. Open the fallback, but keep the original tab for retry.
-                    do { recoveredText = try String(contentsOf: backup, encoding: .utf8) }
+                    do { recoveredText = try SessionStore.shared.readBuffer(named: b, expected: t.bufferIntegrity) }
                     catch { unreadable.append(t) }
                 }
                 if let text = recoveredText {

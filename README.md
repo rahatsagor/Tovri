@@ -281,6 +281,12 @@ Closed Window** to recover drafts from windows you closed with Hot Exit
 on. Tovri keeps the existing backup until you save or discard the draft.
 With Hot Exit off, new edits aren't added to that backup.
 
+**Tovri couldn't read a backup.** If a backup is missing or fails its
+integrity check, Tovri opens the saved file or a blank untitled tab and
+keeps the recovery entry. Once the original backup is available again,
+use **File → Reopen Closed Window** to retry. The check detects damage;
+it can't reconstruct missing text on its own.
+
 <details>
 <summary><strong>"Apple could not verify Tovri is free of malware"</strong></summary>
 <br />

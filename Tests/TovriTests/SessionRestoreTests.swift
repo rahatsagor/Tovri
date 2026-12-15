@@ -657,6 +657,97 @@ final class SessionRestoreTests: XCTestCase {
         }
     }
 
+    func testValidUTF8CorruptionWithoutLiveDraftIsDeferredUntilRepaired() throws {
+        let url = try file("story.txt", Data("on disk".utf8))
+        let original = Data("on disk with edits".utf8)
+        let damaged = Data("on disk with other".utf8)
+        XCTAssertEqual(damaged.count, original.count)
+        var backup: URL!
+        try quitAndRelaunch(before: { c in
+            append(" with edits", to: try XCTUnwrap(c.open(url: url)))
+        }, betweenLaunches: {
+            let name = try XCTUnwrap(store.load()?.windows.first?.bufferNames.first)
+            backup = store.bufferDirectory.appendingPathComponent(name)
+            try damaged.write(to: backup)
+        }, after: { c in
+            XCTAssertEqual(c.activeDocument?.string as String?, "on disk")
+            XCTAssertEqual(store.deferredWindows.flatMap(\.bufferNames), [backup.lastPathComponent])
+            store.stateProvider = { [c.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+            XCTAssertEqual(try Data(contentsOf: backup), damaged)
+            let session = try XCTUnwrap(store.load())
+            _ = store.windowsForLaunch(session.windows, hold: false)
+            try Data().write(to: backup)
+            let failed = MainWindowController()
+            defer { close(failed) }
+            failed.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+            XCTAssertEqual(failed.activeDocument?.string as String?, "on disk")
+            try original.write(to: backup)
+            let retry = MainWindowController()
+            defer { close(retry) }
+            retry.restoreDeferredWindow(at: try XCTUnwrap(store.deferredWindows.indices.first))
+            XCTAssertEqual(retry.activeDocument?.string as String?, "on disk with edits")
+            XCTAssertTrue(store.deferredWindows.isEmpty)
+        })
+    }
+
+    func testEmptyUnsavedEditRestoresAsAnIntentionalDeletion() throws {
+        let url = try file("story.txt", Data("on disk".utf8))
+        try quitAndRelaunch(before: { c in
+            let doc = try XCTUnwrap(c.open(url: url))
+            doc.textStorage.replaceCharacters(in: NSRange(location: 0, length: doc.length), with: "")
+        }, after: { c in
+            let tab = try XCTUnwrap(store.load()?.windows.first?.groups.first?.tabs.first)
+            XCTAssertEqual(tab.bufferIntegrity?.byteCount, 0)
+            let draft = try XCTUnwrap(c.activeDocument)
+            XCTAssertEqual(draft.length, 0)
+            XCTAssertTrue(draft.isDirty)
+            XCTAssertTrue(store.deferredWindows.isEmpty)
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "on disk")
+        })
+    }
+
+    func testLegacyManifestWithoutIntegrityStillRestoresUTF8() throws {
+        let name = "previous.txt"
+        let json = """
+        {"version":1,"windows":[{"frame":"","sidebarVisible":false,"sidebarWidth":240,
+        "layout":"single","activeGroup":0,"fullScreen":false,"groups":[{"selected":0,
+        "tabs":[{"buffer":"previous.txt","selection":0,"selectionLength":0,"scrollX":0,"scrollY":0}]}]}]}
+        """
+        try FileManager.default.createDirectory(at: store.bufferDirectory, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: store.sessionFile)
+        let text = "previous draft \u{1F4DA}"
+        try Data(text.utf8).write(to: store.bufferDirectory.appendingPathComponent(name))
+        let c = MainWindowController()
+        defer { close(c) }
+        c.restore(try XCTUnwrap(store.load()?.windows.first))
+        XCTAssertEqual(c.activeDocument?.string as String?, text)
+        XCTAssertTrue(store.deferredWindows.isEmpty)
+        store.stateProvider = { [c.sessionState()] }
+        try store.saveNow(synchronously: true).get()
+        let tab = try XCTUnwrap(store.load()?.windows.first?.groups.first?.tabs.first)
+        XCTAssertEqual(tab.bufferIntegrity?.byteCount, text.utf8.count)
+    }
+
+    func testClosedWindowDetectsSameSizeDamageWithoutReloadingManifest() throws {
+        let original = MainWindowController()
+        original.newTab(nil)
+        append("original", to: try XCTUnwrap(original.activeDocument))
+        store.stateProvider = { [original.sessionState()] }
+        try store.saveNow(synchronously: true).get()
+        var closed = original.sessionState()
+        closed.closed = true
+        store.stateProvider = { [closed] }
+        close(original)
+        let backup = store.bufferDirectory.appendingPathComponent(try XCTUnwrap(closed.bufferNames.first))
+        try Data("tampered".utf8).write(to: backup)
+        let reopened = MainWindowController()
+        defer { close(reopened) }
+        reopened.restore(closed)
+        XCTAssertEqual(reopened.activeDocument?.length, 0)
+        XCTAssertEqual(store.deferredWindows.flatMap(\.bufferNames), closed.bufferNames)
+    }
+
     func testBackupMissingOnlyDuringInitialRestoreSurvivesCleanup() throws {
         let url = try file("story.txt", Data("on disk".utf8))
         let away = directory.appendingPathComponent("away")

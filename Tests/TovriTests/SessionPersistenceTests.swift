@@ -325,6 +325,27 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: store.sessionFile), manifest)
     }
 
+    func testFreshStoreCannotPublishDamagedRequiredBackupWithoutLiveText() throws {
+        let doc = Document()
+        doc.restoreBuffer("original")
+        bind(doc)
+        try store.saveNow(synchronously: true).get()
+        let manifest = try Data(contentsOf: store.sessionFile)
+        let backup = try savedBuffer()
+        let fresh = SessionStore()
+        fresh.directory = directory
+        fresh.bufferDirectory = store.bufferDirectory
+        var window = try XCTUnwrap(fresh.load()?.windows.first)
+        window.sidebarVisible.toggle()
+        fresh.stateProvider = { [window] }
+        try Data("tampered".utf8).write(to: backup)
+        XCTAssertThrowsError(try fresh.saveNow(synchronously: true).get())
+        XCTAssertEqual(try Data(contentsOf: store.sessionFile), manifest)
+        try Data("original".utf8).write(to: backup)
+        try fresh.saveNow(synchronously: true).get()
+        XCTAssertEqual(fresh.load()?.windows.first?.sidebarVisible, window.sidebarVisible)
+    }
+
     func testDirectoryCannotSatisfyARequiredBackup() throws {
         let doc = Document()
         doc.restoreBuffer("only copy")

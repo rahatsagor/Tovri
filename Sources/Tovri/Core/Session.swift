@@ -22,9 +22,16 @@ final class RecoveryReference {
 }
 
 struct TabSession: Codable {
+    struct BufferIntegrity: Codable, Equatable {
+        let byteCount: Int
+        let sha256: Data
+    }
+
     var path: String?
     var untitledName: String?
     var buffer: String?
+    /// UTF-8 backup bytes, independent of the file's original encoding and disk fingerprint.
+    var bufferIntegrity: BufferIntegrity? = nil
     var selection: Int
     var selectionLength: Int
     var scrollX: Double
@@ -59,7 +66,7 @@ struct TabSession: Codable {
     private enum CodingKeys: String, CodingKey {
         case path, untitledName, buffer, selection, selectionLength, scrollX, scrollY, readingAnchor, anchorOffset
         case language, encoding, lineEnding, isNewFile, diskStamp, diskFingerprint, documentID, editVersion
-        case encodingDetected, bookmarks
+        case encodingDetected, bookmarks, bufferIntegrity
     }
 
     var backupSource: Document.BackupSource? {
@@ -121,6 +128,7 @@ final class SessionStore {
         let version: Int
         let name: String
         let stamp: BufferStamp
+        let integrity: TabSession.BufferIntegrity
     }
     /// Include ctime so an in-place edit with a restored modification date
     /// still invalidates the cache. Unchanged autosaves need only lstat.
@@ -238,6 +246,29 @@ final class SessionStore {
         return name
     }
 
+    /// Also covers windows reopened in memory, without decoding a new manifest.
+    func bufferIntegrity(for id: UUID, named name: String) -> TabSession.BufferIntegrity? {
+        guard let cached = writtenLock.withLock({ writtenVersions[id] }),
+              cached.name == name else { return nil }
+        return cached.integrity
+    }
+
+    func readBuffer(named name: String, expected: TabSession.BufferIntegrity?) throws -> String {
+        try Self.readBuffer(at: bufferDirectory.appendingPathComponent(name), expected: expected)
+    }
+
+    private static func readBuffer(at url: URL, expected: TabSession.BufferIntegrity?) throws -> String {
+        let corrupt = CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: url.path])
+        guard let stamp = BufferStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
+        if let expected, stamp.file.size != expected.byteCount { throw corrupt }
+        let bytes = try Document.readFile(url, maxBytes: expected?.byteCount ?? Int.max)
+        // Hash on the worker while decoding. Legacy manifests have no checksum.
+        let digest = expected.map { _ in PendingFingerprint(bytes) }
+        guard let text = String(data: bytes, encoding: .utf8) else { throw corrupt }
+        if let expected, bytes.count != expected.byteCount || digest?.value != expected.sha256 { throw corrupt }
+        return text
+    }
+
     /// Reads the document and version back out of a buffer name, for sessions saved before tabs
     /// recorded them.
     static func backupSource(ofBufferNamed name: String) -> Document.BackupSource? {
@@ -278,15 +309,16 @@ final class SessionStore {
         var session: AppSession
         var keep: Set<String> = []
         var required: Set<String> = []
+        var checksums: [String: TabSession.BufferIntegrity] = [:]
         var replacements: [(RecoveryReference, TabSession)] = []
 
         // Resolve on the writer queue, after all earlier attempts have finished.
         // A single active window can mix retained drafts and required new writes.
-        init(_ snapshot: AppSession, committed: Set<String>) {
+        init(_ snapshot: AppSession, committed: Set<String>, written: [String: WrittenBuffer]) {
             session = snapshot
             for (wi, window) in snapshot.windows.enumerated() {
                 for (gi, group) in window.groups.enumerated() {
-                    for (ti, tab) in group.tabs.enumerated() {
+                    for (ti, var tab) in group.tabs.enumerated() {
                         if case .retain(let reference) = tab.recovery {
                             let original = reference.committed
                             session.windows[wi].groups[gi].tabs[ti] = original
@@ -294,9 +326,14 @@ final class SessionStore {
                             continue
                         }
                         guard let name = tab.buffer else { continue }
+                        if let record = written[name], tab.bufferIntegrity == nil {
+                            tab.bufferIntegrity = record.integrity
+                            session.windows[wi].groups[gi].tabs[ti] = tab
+                        }
                         keep.insert(name)
                         if window.isRecoverySnapshot && committed.contains(name) { continue }
                         required.insert(name)
+                        if let integrity = tab.bufferIntegrity { checksums[name] = integrity }
                         if case .replace(let reference) = tab.recovery {
                             replacements.append((reference, tab))
                         }
@@ -374,8 +411,6 @@ final class SessionStore {
         writtenLock.unlock()
         let work = { [self] () -> Result<Void, Error> in
             let result = Result {
-                let plan = SavePlan(snapshot, committed: writtenLock.withLock { committedBuffers })
-                let data = try JSONEncoder().encode(plan.session)
                 let fm = FileManager.default
                 // Unsaved buffers can hold secrets, so only this user may read them.
                 let privateFolder: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
@@ -384,28 +419,41 @@ final class SessionStore {
                 for write in writes {
                     let url = dir.appendingPathComponent(write.name)
                     let bytes = Data((write.text as String).utf8)
+                    let digest = PendingFingerprint(bytes)
                     try bytes.write(to: url, options: .atomic)
                     try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
                     guard let stamp = BufferStamp(url), stamp.file.size == bytes.count else {
                         throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
                     }
+                    let integrity = TabSession.BufferIntegrity(byteCount: bytes.count, sha256: digest.value)
                     writtenLock.lock()
-                    writtenVersions[write.documentID] = WrittenBuffer(version: write.version, name: write.name, stamp: stamp)
+                    writtenVersions[write.documentID] = WrittenBuffer(version: write.version, name: write.name,
+                                                                     stamp: stamp, integrity: integrity)
                     if inFlightBuffers[write.documentID] == write.name { inFlightBuffers.removeValue(forKey: write.documentID) }
                     ownedBuffers.insert(write.name)
                     writtenLock.unlock()
                 }
                 // A cached file may have changed after the main thread took the
                 // snapshot. Abort rather than supersede the last good manifest.
-                let written = writtenLock.withLock { writtenVersions }
+                let (cached, committed) = writtenLock.withLock { (writtenVersions, committedBuffers) }
+                let written = Dictionary(uniqueKeysWithValues: cached.values.map { ($0.name, $0) })
+                let plan = SavePlan(snapshot, committed: committed, written: written)
+                let data = try JSONEncoder().encode(plan.session)
+                let justWritten = Set(writes.map(\.name))
                 for name in plan.required {
                     let buffer = dir.appendingPathComponent(name)
                     guard let current = BufferStamp(buffer) else {
                         throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: buffer.path])
                     }
-                    if let source = Self.backupSource(ofBufferNamed: name),
-                       let expected = written[source.id], expected.name == name, current != expected.stamp {
+                    let record = written[name]
+                    if let record, current != record.stamp {
                         throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: buffer.path])
+                    }
+                    // Revalidate a staged file after a failed commit, or a required
+                    // backup with no matching cache entry. Routine saves use stamps.
+                    if let expected = plan.checksums[name],
+                       record?.integrity != expected || (!committed.contains(name) && !justWritten.contains(name)) {
+                        _ = try Self.readBuffer(at: buffer, expected: expected)
                     }
                 }
                 try data.write(to: file, options: .atomic)
