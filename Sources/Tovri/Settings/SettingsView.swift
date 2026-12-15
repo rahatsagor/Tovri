@@ -192,6 +192,7 @@ struct EditorSettings: View {
     @AppStorage(Settings.Key.spellCheckProse) private var spellCheck = true
     @AppStorage(Settings.Key.smartQuotes) private var smartQuotes = false
     @AppStorage(Settings.Key.smartDashes) private var smartDashes = false
+    @AppStorage(Settings.Key.highlightCaretWord) private var caretWord = false
     @AppStorage(Settings.Key.languageIndentation) private var languageIndentation = ""
     @State private var rulers = Settings.shared.rulersText
 
@@ -227,6 +228,7 @@ struct EditorSettings: View {
                 Toggle("Invisible characters", isOn: $invisibles)
                 Toggle("Highlight matching brackets", isOn: $brackets)
                 Toggle("Highlight occurrences of selection", isOn: $occurrences)
+                Toggle("Highlight other occurrences of the word at the caret", isOn: $caretWord)
                 Toggle("Scroll past end", isOn: $scrollPastEnd)
                     .help("Adds space below the last line only when the file is taller than the editor.")
                 LabeledContent {

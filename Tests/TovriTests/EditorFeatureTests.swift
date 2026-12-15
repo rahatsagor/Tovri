@@ -4,7 +4,7 @@ import XCTest
 
 final class EditorFeatureTests: XCTestCase {
     private let touchedKeys = [Settings.Key.rulers, Settings.Key.rulerColumn, Settings.Key.languageIndentation,
-                               Settings.Key.smartQuotes, Settings.Key.smartDashes,
+                               Settings.Key.highlightCaretWord, Settings.Key.smartQuotes, Settings.Key.smartDashes,
                                Settings.Key.fontLigatures, Settings.Key.fontWeight, Settings.Key.autoSaveDelay]
 
     override func setUp() {
@@ -73,6 +73,19 @@ final class EditorFeatureTests: XCTestCase {
                 editor.document.undoManager.undo()
                 XCTAssertEqual(tv.string, text)
             }
+        }
+    }
+
+    func testCaretHighlightsOtherWholeWordsAndClearsOnWhitespace() {
+        AppRuntime.defaults.set(true, forKey: Settings.Key.highlightCaretWord)
+        withEditor("book  books book") { editor in
+            let tv = editor.textView
+            tv.setSelectedRange(NSRange(location: 1, length: 0))
+            tv.updateOccurrences()
+            XCTAssertEqual(tv.occurrenceRanges, [NSRange(location: 12, length: 4)])
+            tv.setSelectedRange(NSRange(location: 5, length: 0))
+            tv.updateOccurrences()
+            XCTAssertTrue(tv.occurrenceRanges.isEmpty)
         }
     }
 

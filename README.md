@@ -175,6 +175,9 @@ release.
 In **Settings → Editor**, you can turn on smart quotes and smart dashes for plain
 text. These use macOS substitutions and stay off in code and Markdown.
 
+To see where else a word appears, enable **Highlight other occurrences
+of the word at the caret** in Editor settings.
+
 ## Requirements
 
 - A Mac with Apple silicon, running macOS 14 Sonoma or later.

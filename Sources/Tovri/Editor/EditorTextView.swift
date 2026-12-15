@@ -910,11 +910,11 @@ final class EditorTextView: NSTextView {
         return extra.contains(c) && c != 45
     }
 
-    func wordRange(at loc: Int) -> NSRange? {
+    func wordRange(at loc: Int, limit: Int = Int.max) -> NSRange? {
         var a = loc, b = loc
-        while a > 0 && isWordChar(char(a - 1)) { a -= 1 }
-        while b < document.length && isWordChar(char(b)) { b += 1 }
-        return b > a ? NSRange(location: a, length: b - a) : nil
+        while a > 0 && b - a <= limit && isWordChar(char(a - 1)) { a -= 1 }
+        while b < document.length && b - a <= limit && isWordChar(char(b)) { b += 1 }
+        return b > a && b - a <= limit ? NSRange(location: a, length: b - a) : nil
     }
 
     // MARK: Typing
@@ -1864,15 +1864,32 @@ final class EditorTextView: NSTextView {
     func updateOccurrences() {
         let old = occurrenceRanges
         occurrenceRanges = []
-        let sel = selectedRange()
-        if Settings.shared.highlightOccurrences && extraSelections.isEmpty && sel.length > 0 && sel.length <= 120 && document.length < 50_000_000 {
+        defer { if !old.isEmpty || !occurrenceRanges.isEmpty { setNeedsDisplay(visibleRect) } }
+        var sel = selectedRange()
+        guard extraSelections.isEmpty, document.length < 50_000_000,
+              sel.location <= document.length, sel.length <= document.length - sel.location else { return }
+        let caret = sel.length == 0
+        if caret {
+            guard Settings.shared.highlightCaretWord, let word = wordRange(at: sel.location, limit: 120) else { return }
+            sel = word
+        }
+        if (caret || Settings.shared.highlightOccurrences) && sel.length <= 120 {
             let needle = text.substring(with: sel)
             let isWord = needle.utf16.allSatisfy { isWordChar($0) }
             if isWord {
                 let vis = visibleCharacterRange
                 let len = document.length
-                let start = max(0, vis.location - 200)
-                let end = min(len, NSMaxRange(vis) + 200)
+                var start = min(len, max(0, vis.location - 200))
+                var end = min(len, NSMaxRange(vis) + 200)
+                // TextKit can report an entire multi-megabyte line for a narrow viewport.
+                if end - start > 64_000 && !tovriLayoutManager.hasGaps {
+                    let viewport = visibleRect
+                    let left = characterIndexForInsertion(at: CGPoint(x: viewport.minX, y: viewport.minY))
+                    let right = characterIndexForInsertion(at: CGPoint(x: viewport.maxX, y: viewport.maxY))
+                    start = max(start, max(0, min(left, right) - 200))
+                    end = min(end, min(len, max(left, right)) + 200)
+                }
+                guard start < end else { return }
                 var search = NSRange(location: start, length: end - start)
                 var found: [NSRange] = []
                 while search.length > 0 && found.count < 1000 {
@@ -1885,7 +1902,6 @@ final class EditorTextView: NSTextView {
                 occurrenceRanges = found
             }
         }
-        if !old.isEmpty || !occurrenceRanges.isEmpty { setNeedsDisplay(visibleRect) }
     }
 
     /// Drops or clamps transient selection/highlight ranges when another split pane shrinks the shared document.

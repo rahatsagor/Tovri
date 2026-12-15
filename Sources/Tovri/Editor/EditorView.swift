@@ -333,6 +333,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
         gutter.updateStyle()
         setWordWrap(wordWrapOverride ?? s.wordWrap)
         updateSpellChecking()
+        textView.updateOccurrences()
         layoutManager.invalidateDisplay(forCharacterRange: NSRange(location: 0, length: document.length))
         needsLayout = true
         textView.needsDisplay = true
@@ -762,6 +763,7 @@ final class EditorView: NSView, NSTextViewDelegate, DocumentEditor {
 
     func documentLanguageDidChange() {
         updateSpellChecking()
+        textView.updateOccurrences()
         findBar?.documentLanguageDidChange()
         if !isMarkdown { setMarkdownPreview(false) }
         colorizer.clearAll()

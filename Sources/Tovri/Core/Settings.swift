@@ -99,6 +99,7 @@ final class Settings {
         static let spellCheckProse = "spellCheckProse"
         static let smartQuotes = "smartQuotes"
         static let smartDashes = "smartDashes"
+        static let highlightCaretWord = "highlightCaretWord"
         static let markdownRemoteContent = "markdownRemoteContent"
         static let rulers = "rulers"
         static let autoSaveDelay = "autoSaveDelay"
@@ -157,6 +158,7 @@ final class Settings {
         Key.spellCheckProse: true,
         Key.smartQuotes: false,
         Key.smartDashes: false,
+        Key.highlightCaretWord: false,
         Key.markdownRemoteContent: false,
         Key.rulers: "",
         Key.autoSaveDelay: 0,
@@ -377,6 +379,7 @@ final class Settings {
     var spellCheckProse: Bool { d.bool(forKey: Key.spellCheckProse) }
     var smartQuotes: Bool { d.bool(forKey: Key.smartQuotes) }
     var smartDashes: Bool { d.bool(forKey: Key.smartDashes) }
+    var highlightCaretWord: Bool { d.bool(forKey: Key.highlightCaretWord) }
     var markdownRemoteContent: Bool { d.bool(forKey: Key.markdownRemoteContent) }
 
     var hiddenPatterns: Set<String> {
