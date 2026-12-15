@@ -294,6 +294,167 @@ final class SessionRestoreTests: XCTestCase {
         XCTAssertEqual(editor.textView.selectedRange().location, 5)
     }
 
+    func testClosedDraftSurvivesTurningOffBothPreferences() throws {
+        try checkClosedDraft(fileBacked: false)
+    }
+
+    func testReopenLastWindowAfterAutomaticSaveWithPersistenceOff() throws {
+        let oldDelegate = NSApp.delegate
+        let app = AppDelegate()
+        NSApp.delegate = app
+        let defaults = AppRuntime.defaults
+        let oldQuit = defaults.object(forKey: Settings.Key.quitWhenLastWindowCloses)
+        defaults.set(false, forKey: Settings.Key.quitWhenLastWindowCloses)
+        store.stateProvider = { app.sessionSnapshot() }
+        defer {
+            store.stateProvider = nil
+            for c in app.controllers { close(c) }
+            NSApp.delegate = oldDelegate
+            defaults.set(oldQuit, forKey: Settings.Key.quitWhenLastWindowCloses)
+        }
+        let first = app.newWindow()
+        append("only copy", to: try XCTUnwrap(first.activeDocument))
+        let window = try XCTUnwrap(first.window)
+        XCTAssertTrue(first.windowShouldClose(window))
+        window.close()
+        XCTAssertTrue(app.controllers.isEmpty)
+        let snapshot = try XCTUnwrap(app.sessionSnapshot().first)
+        let name = try XCTUnwrap(snapshot.bufferNames.first)
+        let backup = store.bufferDirectory.appendingPathComponent(name)
+        defaults.set(false, forKey: Settings.Key.hotExit)
+        defaults.set(false, forKey: Settings.Key.restoreSession)
+        try store.saveNow(synchronously: false).get()
+        store.queue.sync {}
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "only copy")
+        XCTAssertEqual(store.load()?.windows.first?.bufferNames, [name])
+
+        let reopened = try XCTUnwrap(app.reopenClosedWindow(nil))
+        let draft = try XCTUnwrap(reopened.activeDocument)
+        XCTAssertEqual(draft.string as String, "only copy")
+        append(" edited after disabling", to: draft)
+        let reopenedWindow = try XCTUnwrap(reopened.window)
+        XCTAssertFalse(reopened.windowShouldClose(reopenedWindow))
+        let prompt = try XCTUnwrap(reopenedWindow.attachedSheet)
+        try store.saveNow(synchronously: false).get()
+        store.queue.sync {}
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), "only copy")
+        XCTAssertEqual(store.load()?.windows.flatMap(\.bufferNames), [name])
+        reopenedWindow.endSheet(prompt, returnCode: .alertThirdButtonReturn)
+        let deadline = Date().addingTimeInterval(2)
+        while !app.controllers.isEmpty && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertTrue(app.controllers.isEmpty)
+        store.queue.sync {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.sessionFile.path))
+    }
+
+    func testClosedFileEditsSurviveTurningOffBothPreferences() throws {
+        try checkClosedDraft(fileBacked: true)
+    }
+
+    func testClosedDraftAndDeferredWindowSurviveTurningOffBothPreferences() throws {
+        try checkClosedDraft(fileBacked: false, withDeferred: true)
+    }
+
+    func testReopenedDraftRetainsTheLatestHotExitBackupAfterTogglingAgain() throws {
+        try checkClosedDraft(fileBacked: false, toggleAgain: true)
+    }
+
+    private func checkClosedDraft(fileBacked: Bool, withDeferred: Bool = false, toggleAgain: Bool = false) throws {
+        let url = try file("story.txt", Data("saved".utf8))
+        let clean = try file("clean.txt", Data("clean".utf8))
+        let expected = (fileBacked ? "saved" : "") + " only copy of this draft"
+        let closed = try autoreleasepool { () throws -> WindowSession in
+            let c = MainWindowController()
+            defer { close(c) }
+            _ = try XCTUnwrap(c.open(url: clean))
+            let draft: Document
+            if fileBacked {
+                draft = try XCTUnwrap(c.open(url: url))
+            } else {
+                draft = Document()
+                c.activeGroup.add(draft)
+            }
+            append(" only copy of this draft", to: draft)
+            store.stateProvider = { [c.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+            var snapshot = c.sessionState()
+            snapshot.closed = true
+            store.stateProvider = nil
+            return snapshot
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let name = try XCTUnwrap(closed.bufferNames.first)
+        let backup = store.bufferDirectory.appendingPathComponent(name)
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), expected)
+        if withDeferred {
+            let other = MainWindowController()
+            defer { close(other) }
+            other.newTab(nil)
+            append("other draft", to: try XCTUnwrap(other.activeDocument))
+            store.stateProvider = { [closed, other.sessionState()] }
+            try store.saveNow(synchronously: true).get()
+            var held = other.sessionState()
+            held.deferred = true
+            store.deferredWindows = [held]
+        }
+        let otherNames = store.deferredWindows.flatMap(\.bufferNames)
+        let fresh = MainWindowController()
+        defer { close(fresh) }
+        fresh.newTab(nil)
+        store.stateProvider = { AppDelegate.sessionWindows(open: [fresh.sessionState()], closed: [closed]) }
+        AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+        AppRuntime.defaults.set(false, forKey: Settings.Key.restoreSession)
+        append("must not be persisted", to: try XCTUnwrap(fresh.activeDocument))
+        try store.saveNow(synchronously: false).get()
+        store.queue.sync {}
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), expected)
+        let saved = try XCTUnwrap(store.load())
+        XCTAssertEqual(Set(saved.windows.flatMap(\.bufferNames)), Set(otherNames + [name]))
+        XCTAssertEqual(saved.windows.flatMap(\.groups).flatMap(\.tabs).count, otherNames.count + 1)
+        XCTAssertTrue(store.windowsForLaunch(saved.windows, hold: false).isEmpty)
+        let index = try XCTUnwrap(store.deferredWindows.firstIndex { $0.bufferNames.contains(name) })
+        let reopened = MainWindowController()
+        defer { close(reopened) }
+        reopened.restoreDeferredWindow(at: index)
+        let recovered = try XCTUnwrap(reopened.activeDocument)
+        XCTAssertEqual(recovered.string as String, expected)
+        XCTAssertTrue(recovered.isDirty)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "saved")
+        store.stateProvider = { [reopened.sessionState()] }
+        try store.saveNow(synchronously: true).get()
+        XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), expected)
+
+        if toggleAgain {
+            AppRuntime.defaults.set(true, forKey: Settings.Key.hotExit)
+            append(" updated", to: recovered)
+            try store.saveNow(synchronously: true).get()
+            let updated = try XCTUnwrap(store.load()?.windows.first?.bufferNames.first)
+            AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+            try store.saveNow(synchronously: true).get()
+            XCTAssertEqual(store.load()?.windows.first?.deferred, true)
+            XCTAssertEqual(store.load()?.windows.first?.bufferNames, [updated])
+            let contents = try String(contentsOf: store.bufferDirectory.appendingPathComponent(updated), encoding: .utf8)
+            XCTAssertEqual(contents, expected + " updated")
+        }
+
+        if fileBacked {
+            try recovered.save()
+            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), expected)
+        } else {
+            MainWindowController.discardChanges(of: recovered)
+        }
+        try store.saveNow(synchronously: true).get()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+        if withDeferred {
+            XCTAssertEqual(store.load()?.windows.flatMap(\.bufferNames), otherNames)
+        } else {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.sessionFile.path))
+        }
+    }
+
     func testBackupMissingOnlyDuringInitialRestoreSurvivesCleanup() throws {
         let url = try file("story.txt", Data("on disk".utf8))
         let away = directory.appendingPathComponent("away")

@@ -63,6 +63,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Starting a selection clears the previous line highlight. Deleting a
   selection now uses the same undoable edit as deleting multiple selections.
+- Turning off Hot Exit and session restoration no longer deletes unsaved
+  drafts from closed windows. Use File → Reopen Closed Window to recover
+  them, even after restarting Tovri.
 - Tovri remembers missing backups for files and untitled drafts across
   launches without blocking backups of new work. When a backup returns,
   retry from File → Reopen Closed Window. If the file has unsaved edits,

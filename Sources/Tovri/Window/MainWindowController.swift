@@ -2569,6 +2569,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
     // MARK: Session
 
     func sessionState(includeUnsaved: Bool = true) -> WindowSession {
+        let hotExit = Settings.shared.hotExit
+        let recoveryOnly = includeUnsaved && !hotExit && !Settings.shared.restoreSession
         var gs: [GroupSession] = []
         for g in groups {
             var tabs: [TabSession] = []
@@ -2576,7 +2578,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
             for t in g.tabs where !t.document.isTransient {
                 let d = t.document
                 if !includeUnsaved && (d.url == nil || d.isNewFile) { continue }
-                let buffer = includeUnsaved && Settings.shared.hotExit && (d.isDirty || (d.url == nil && d.length > 0))
+                if includeUnsaved && !hotExit && d.isDirty, let original = d.recoveryTab {
+                    if t === g.activeTab { selected = tabs.count }
+                    tabs.append(original)
+                    continue
+                }
+                if recoveryOnly { continue }
+                let buffer = includeUnsaved && hotExit && (d.isDirty || (d.url == nil && d.length > 0))
                     ? SessionStore.shared.bufferName(for: d) : nil
                 if buffer == nil && d.url == nil && d.length == 0 { continue }
                 let format = buffer == nil && d.url != nil && !d.isNewFile
@@ -2601,6 +2609,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                     ts.diskFingerprint = d.lastReadDiskFingerprint
                     // Throttled large-buffer saves reuse an earlier written buffer; record its actual version.
                     if let src = SessionStore.backupSource(ofBufferNamed: buffer) { ts.editVersion = src.version }
+                    // A new hot-exit snapshot supersedes the one we reopened. The
+                    // original file can be collected once this snapshot commits.
+                    if d.recoveryTab != nil { d.recoveryTab = ts }
                 }
                 if t === g.activeTab { selected = tabs.count }
                 tabs.append(ts)
@@ -2609,7 +2620,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         }
         return WindowSession(frame: window.map { NSStringFromRect($0.frame) } ?? "", folder: folderURL?.path,
                              sidebarVisible: sidebarVisible, sidebarWidth: Double(sidebarWidth), layout: layoutMode.rawValue,
-                             groups: gs, activeGroup: activeGroupIndex, fullScreen: window?.styleMask.contains(.fullScreen) ?? false)
+                             groups: gs, activeGroup: activeGroupIndex, fullScreen: window?.styleMask.contains(.fullScreen) ?? false,
+                             deferred: recoveryOnly ? true : nil)
     }
 
     func restoreDeferredWindow(at index: Int) {
@@ -2676,8 +2688,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                            d.matchesBackupDiskVersion(t.diskStamp, fingerprint: t.diskFingerprint) { d.lineEnding = le }
                         d.restoreBuffer(text, from: t.backupSource, diskStamp: t.diskStamp, diskFingerprint: t.diskFingerprint)
                         if t.path != nil && !FileManager.default.fileExists(atPath: t.path!) { d.markDirtyForRestoredBuffer() }
+                        if d.isDirty { d.recoveryTab = t }
                     case .skip:
-                        break
+                        // A recently closed file may still be in the document registry.
+                        if d.isDirty, d.backupSource == t.backupSource { d.recoveryTab = t }
                     case .keepSeparately:
                         let copy = Document()
                         copy.restoreUntitledName("\(d.displayName) (unsaved copy)")
@@ -2685,6 +2699,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                         copy.encoding = d.encoding
                         copy.lineEnding = t.lineEnding.flatMap(LineEnding.init(rawValue:)) ?? d.lineEnding
                         copy.restoreBuffer(text)
+                        var original = t
+                        original.path = nil
+                        original.untitledName = copy.displayName
+                        copy.recoveryTab = original
                         shown = copy
                     }
                 } else if t.buffer == nil, let source = t.backupSource {

@@ -50,6 +50,32 @@ final class SessionPersistenceTests: XCTestCase {
         return store.bufferDirectory.appendingPathComponent(name)
     }
 
+    func testTurningOffBothPreferencesBeforeNextSaveDefersOnlyClosedDrafts() throws {
+        let draft = Document()
+        draft.restoreBuffer("only copy")
+        bind(draft)
+        try store.saveNow(synchronously: true).get()
+        var closed = try XCTUnwrap(store.load()?.windows.first)
+        closed.closed = true
+        var clean = closed
+        clean.groups[0].tabs[0].buffer = nil
+        clean.groups[0].tabs[0].path = "/tmp/clean.txt"
+        AppRuntime.defaults.set(false, forKey: Settings.Key.hotExit)
+        AppRuntime.defaults.set(false, forKey: Settings.Key.restoreSession)
+        XCTAssertTrue(store.windowsForLaunch([closed, clean], hold: false).isEmpty)
+        XCTAssertEqual(store.deferredWindows.count, 1)
+        XCTAssertEqual(store.deferredWindows.first?.bufferNames, closed.bufferNames)
+        store.stateProvider = { [clean] }
+        try store.saveNow(synchronously: true).get()
+        XCTAssertEqual(try String(contentsOf: savedBuffer(), encoding: .utf8), "only copy")
+
+        store.deferredWindows = []
+        try store.saveNow(synchronously: false).get()
+        store.queue.sync {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.sessionFile.path))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: store.bufferDirectory.path).isEmpty)
+    }
+
     func testDeferredWindowRetainsUnsavedTextWhenRestoreIsDisabled() throws {
         let doc = Document()
         doc.restoreBuffer("recover me")

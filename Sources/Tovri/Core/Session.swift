@@ -57,6 +57,7 @@ struct WindowSession: Codable {
 
     /// Hot exit stores a buffer only for edits that aren't saved to disk.
     var hasUnsavedChanges: Bool { groups.contains { $0.tabs.contains { $0.buffer != nil } } }
+    var isRecoverySnapshot: Bool { closed == true || deferred == true }
     var bufferNames: [String] { groups.flatMap { $0.tabs.compactMap(\.buffer) } }
 }
 
@@ -105,10 +106,11 @@ final class SessionStore {
     func windowsForLaunch(_ windows: [WindowSession], hold: Bool) -> [WindowSession] {
         deferredWindows = windows.filter { $0.deferred == true }
         var open = windows.filter { $0.deferred != true }
-        if !Settings.shared.restoreSession {
-            open = Settings.shared.hotExit ? Self.hotExitOnlyWindows(from: open) : []
-        }
-        guard hold else { return open }
+        let restore = Settings.shared.restoreSession
+        if !restore { open = Self.hotExitOnlyWindows(from: open) }
+        // A launch may follow a preference change before the next session save.
+        // Existing backups are recoverable, not permission to reopen windows.
+        guard hold || (!restore && !Settings.shared.hotExit) else { return open }
         for var window in open {
             window.deferred = true
             deferredWindows.append(window)
@@ -179,8 +181,7 @@ final class SessionStore {
         return Document.BackupSource(id: id, version: version)
     }
 
-    /// When "Restore windows and tabs on launch" is off while hot exit is on, keeps only tabs
-    /// carrying unsaved hot-exit buffers.
+    /// Keep only tabs carrying unsaved hot-exit buffers.
     static func hotExitOnlyWindows(from windows: [WindowSession]) -> [WindowSession] {
         windows.compactMap { w in
             var copy = w
@@ -223,13 +224,28 @@ final class SessionStore {
                 needsManifestBackup = false
             } catch { return .failure(error) }
         }
-        let savingOpenWindows = Settings.shared.restoreSession || Settings.shared.hotExit
-        guard savingOpenWindows || !deferredWindows.isEmpty else {
+        // Reserve this pass before the provider reads cached buffer names. An older
+        // queued save must not collect files that this snapshot may still need.
+        writtenLock.lock()
+        generation += 1
+        let pass = generation
+        writtenLock.unlock()
+        let restore = Settings.shared.restoreSession, hotExit = Settings.shared.hotExit
+        allowLarge = synchronously
+        deferredBackupDelay = nil
+        var windows = provider()
+        allowLarge = false
+        if !restore {
+            // With both settings off retain only the original closed/recovered
+            // drafts. Never start backing up a new document or keep clean tabs.
+            if !hotExit { windows.removeAll { !$0.isRecoverySnapshot } }
+            windows = Self.hotExitOnlyWindows(from: windows)
+            if !hotExit {
+                for i in windows.indices { windows[i].deferred = true }
+            }
+        }
+        guard restore || hotExit || !windows.isEmpty || !deferredWindows.isEmpty else {
             pendingWrites = [:]
-            writtenLock.lock()
-            generation += 1
-            let pass = generation
-            writtenLock.unlock()
             let purge = { [self] () -> Result<Void, Error> in
                 let fm = FileManager.default
                 try? fm.removeItem(at: file)
@@ -249,16 +265,6 @@ final class SessionStore {
             queue.async { _ = purge() }
             return .success(())
         }
-        // Reserve this pass before reading cached buffer names. An older queued save must not
-        // collect files that this snapshot may still need.
-        writtenLock.lock()
-        generation += 1
-        let pass = generation
-        writtenLock.unlock()
-        allowLarge = synchronously
-        deferredBackupDelay = nil
-        var windows = savingOpenWindows ? provider() : []
-        allowLarge = false
         // The last edit may be inside the throttle window. Don't require another keystroke
         // to back it up. A newer pass will have recalculated the earliest remaining delay.
         if let delay = deferredBackupDelay {
@@ -267,18 +273,15 @@ final class SessionStore {
                 self.saveNow(synchronously: false)
             }
         }
-        if !Settings.shared.restoreSession && Settings.shared.hotExit {
-            windows = SessionStore.hotExitOnlyWindows(from: windows)
-        }
         // Keep every reference, even if an old backup is temporarily unavailable.
         // Live tabs and newly queued writes must still have a backup before committing.
-        let active = Set(windows.lazy.filter { $0.closed != true }.flatMap(\.bufferNames))
-        let closed = Set(windows.lazy.filter { $0.closed == true }.flatMap(\.bufferNames))
+        let active = Set(windows.lazy.filter { !$0.isRecoverySnapshot }.flatMap(\.bufferNames))
+        let held = Set(windows.lazy.filter(\.isRecoverySnapshot).flatMap(\.bufferNames))
         writtenLock.lock()
-        let unconfirmed = closed.subtracting(ownedBuffers)
+        let unconfirmed = held.subtracting(ownedBuffers)
         writtenLock.unlock()
         let required = active.union(unconfirmed)
-        let keep = active.union(closed).union(deferredWindows.lazy.flatMap(\.bufferNames))
+        let keep = active.union(held).union(deferredWindows.lazy.flatMap(\.bufferNames))
         let session = AppSession(windows: windows + deferredWindows)
         let data: Data
         do { data = try JSONEncoder().encode(session) } catch { return .failure(error) }

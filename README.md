@@ -276,6 +276,11 @@ window closed while recovering the others. Tovri also holds windows back
 automatically if the previous launch stopped during the first few seconds
 of restoration.
 
+**I turned off Hot Exit and session restoration.** Use **File → Reopen
+Closed Window** to recover drafts from windows you closed with Hot Exit
+on. Tovri keeps the existing backup until you save or discard the draft.
+With Hot Exit off, new edits aren't added to that backup.
+
 <details>
 <summary><strong>"Apple could not verify Tovri is free of malware"</strong></summary>
 <br />

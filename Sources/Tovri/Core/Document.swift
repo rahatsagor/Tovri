@@ -121,7 +121,9 @@ final class Document: NSObject, NSTextStorageDelegate {
 
     /// Dirty state is content-based: any user edit marks the document dirty, and after undo/redo a
     /// content hash is compared with the last saved version so undoing back to it clears the flag.
-    private var dirtyFlag = false
+    private var dirtyFlag = false {
+        didSet { if !dirtyFlag { recoveryTab = nil } }
+    }
     /// Set when the only reason for `dirtyFlag` is that the file vanished from disk.
     private var dirtyOnlyFromDeletion = false
     private var savedLength = 0
@@ -477,6 +479,10 @@ final class Document: NSObject, NSTextStorageDelegate {
 
     /// The backup this buffer was restored from, and the edit version right after restoring it.
     private var restoredFrom: (source: BackupSource, editVersion: Int)?
+
+    /// The original draft remains recoverable while a reopened document awaits
+    /// Save or Don't Save, even when new hot-exit backups are disabled.
+    var recoveryTab: TabSession?
 
     /// Remembers which buffer a restored tab showed, so an older backup of it isn't applied on top.
     func noteSessionSource(_ source: BackupSource) {

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Windows closed with the close button, oldest first, so reopening (or the next launch)
     /// brings back their tabs and unsaved buffers the way Sublime Text does.
     private var closedWindows: [WindowSession] = []
+    private var omitConfirmedDiscards = false
     private static let restoringKey = "restoringWindows"
     let recentMenu = NSMenu(title: "Open Recent")
 
@@ -74,10 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 c.showWindow(nil)
             }
         }
-        SessionStore.shared.stateProvider = { [weak self] in
-            guard let self else { return [] }
-            return AppDelegate.sessionWindows(open: self.controllers.map { $0.sessionState() }, closed: self.closedWindows)
-        }
+        SessionStore.shared.stateProvider = { [weak self] in self?.sessionSnapshot() ?? [] }
         launched = true
         if !pendingURLs.isEmpty {
             openURLs(pendingURLs)
@@ -350,6 +348,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         }
                     }
                 }
+                // Until every prompt has completed, Cancel must leave recovered drafts protected.
+                omitConfirmedDiscards = !hotExit
+                defer { omitConfirmedDiscards = false }
                 guard saveSessionBeforeExit() else {
                     NSApp.reply(toApplicationShouldTerminate: false)
                     return
@@ -555,6 +556,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// same rule as opening a file while Tovri runs with no window.
     static func skipsAtLaunch(_ w: WindowSession, openingFiles: Bool) -> Bool {
         openingFiles && w.closed == true && !w.hasUnsavedChanges
+    }
+
+    func sessionSnapshot() -> [WindowSession] {
+        let open = controllers.map { $0.sessionState(includeUnsaved: !omitConfirmedDiscards) }
+        return Self.sessionWindows(open: open, closed: closedWindows)
     }
 
     /// The windows to save: closed windows while no other window is open, and those with unsaved
