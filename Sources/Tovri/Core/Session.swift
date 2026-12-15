@@ -8,6 +8,8 @@ struct TabSession: Codable {
     var selectionLength: Int
     var scrollX: Double
     var scrollY: Double
+    var readingAnchor: Int? = nil
+    var anchorOffset: Double? = nil
     var language: String?
     var encoding: String?
     var lineEnding: String?

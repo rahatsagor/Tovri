@@ -19,6 +19,24 @@ final class EditorGeometryTests: XCTestCase {
         body(editor)
     }
 
+    func testReadingAnchorSurvivesRewrappingAwayFromTheCaret() {
+        let text = String(repeating: String(repeating: "story ", count: 60) + "\n", count: 200)
+        withEditor(text) { editor in
+            let tv = editor.textView
+            editor.setWordWrap(true)
+            editor.layoutSubtreeIfNeeded()
+            editor.scrollLineToTop(75)
+            guard let anchor = tv.readingAnchor() else { return XCTFail("Missing visible anchor") }
+            XCTAssertGreaterThan(anchor.index, 0)
+            editor.frame.size.width = 560
+            editor.needsLayout = true
+            editor.layoutSubtreeIfNeeded()
+            tv.restoreReadingAnchor(anchor)
+            XCTAssertEqual(tv.caretRect(at: anchor.index).minY - tv.visibleRect.minY, anchor.offset.y, accuracy: 2)
+            XCTAssertEqual(tv.selectedRange().location, 0)
+        }
+    }
+
     func testShortDocumentsHaveNoVerticalScrollRange() {
         for text in ["", "hello", String(repeating: "line\n", count: 12)] {
             withEditor(text) { editor in

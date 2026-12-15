@@ -2589,6 +2589,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                                     language: d.languageWasSetManually ? d.language.id : nil,
                                     encoding: format.encoding.rawValue, lineEnding: format.lineEnding.rawValue)
                 ts.isNewFile = d.isNewFile ? true : nil
+                let anchor = t.editor?.textView.readingAnchor() ?? t.pendingAnchor
+                ts.readingAnchor = anchor?.index
+                ts.anchorOffset = anchor.map { Double($0.offset.y) }
                 ts.documentID = d.backupSource.id.uuidString
                 ts.editVersion = d.backupSource.version
                 ts.encodingDetected = d.url != nil && format.encodingWasDetected ? true : nil
@@ -2617,6 +2620,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         if let f = s.folder, FileManager.default.fileExists(atPath: f) { setFolder(URL(fileURLWithPath: f)) }
         sidebarVisible = s.sidebarVisible
         setLayout(LayoutMode(rawValue: s.layout) ?? .single)
+        // A scroll offset applied before the split panes have their final widths
+        // refers to a different set of wrapped lines.
+        rootView.layoutSubtreeIfNeeded()
         for (gi, gsess) in s.groups.enumerated() where gi < groups.count {
             let g = groups[gi]
             var selected = 0
@@ -2683,8 +2689,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
                     continue
                 }
                 let tab = g.add(shown, select: false)
-                tab.pendingSelection = NSRange(location: t.selection, length: t.selectionLength)
+                let start = min(max(0, t.selection), shown.length)
+                tab.pendingSelection = NSRange(location: start, length: min(max(0, t.selectionLength), shown.length - start))
                 tab.pendingScroll = CGPoint(x: t.scrollX, y: t.scrollY)
+                if let index = t.readingAnchor, (0...shown.length).contains(index) {
+                    tab.pendingAnchor = .init(index: index, offset: CGPoint(x: 0, y: t.anchorOffset ?? 0))
+                }
             }
             if !g.tabs.isEmpty { g.select(min(selected, g.tabs.count - 1), focus: false) }
         }

@@ -5,6 +5,7 @@ final class EditorTab {
     private(set) var editor: EditorView?
     var pendingSelection: NSRange?
     var pendingScroll: CGPoint?
+    var pendingAnchor: EditorTextView.ReadingAnchor?
 
     init(document: Document) { self.document = document }
 
@@ -152,6 +153,10 @@ final class EditorGroup: NSObject, TabBarDelegate {
         if let scroll = tab.pendingScroll {
             editor.scrollPosition = scroll
             tab.pendingScroll = nil
+            if let anchor = tab.pendingAnchor {
+                editor.textView.restoreReadingAnchor(anchor)
+                tab.pendingAnchor = nil
+            }
         }
         emptyView.isHidden = true
         if focus { editor.focus() }

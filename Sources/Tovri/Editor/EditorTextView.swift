@@ -917,6 +917,33 @@ final class EditorTextView: NSTextView {
         return b > a && b - a <= limit ? NSRange(location: a, length: b - a) : nil
     }
 
+    struct ReadingAnchor {
+        let index: Int
+        let offset: CGPoint
+    }
+
+    // A pixel offset alone loses the paragraph on a change of wrap width or font.
+    func readingAnchor(at point: CGPoint? = nil) -> ReadingAnchor? {
+        guard let clip = enclosingScrollView?.contentView, !clip.bounds.isEmpty, document.length > 0 else { return nil }
+        let bounds = clip.bounds
+        let target = point ?? CGPoint(x: bounds.minX + 1, y: bounds.minY + lineHeight / 2)
+        let index = characterIndexForInsertion(at: target)
+        guard index <= document.length else { return nil }
+        let rect = caretRect(at: index)
+        return ReadingAnchor(index: index, offset: CGPoint(x: rect.minX - bounds.minX, y: rect.minY - bounds.minY))
+    }
+
+    func restoreReadingAnchor(_ anchor: ReadingAnchor, horizontal: Bool = false) {
+        guard let sv = enclosingScrollView, anchor.index <= document.length else { return }
+        let clip = sv.contentView
+        let rect = caretRect(at: anchor.index)
+        setFrameSize(frame.size)
+        let x = horizontal && textContainer?.widthTracksTextView == false ? rect.minX - anchor.offset.x : clip.bounds.minX
+        let y = rect.minY - min(max(0, clip.bounds.height - lineHeight), max(-lineHeight, anchor.offset.y))
+        clip.scroll(to: constrainedScrollPosition(CGPoint(x: x, y: y)))
+        sv.reflectScrolledClipView(clip)
+    }
+
     // MARK: Typing
 
     override func insertText(_ insertString: Any, replacementRange: NSRange) {

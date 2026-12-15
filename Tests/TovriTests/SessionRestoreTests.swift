@@ -233,6 +233,19 @@ final class SessionRestoreTests: XCTestCase {
         })
     }
 
+    func testLegacySessionKeepsScrollPositionWhenCaretIsElsewhere() throws {
+        let url = try file("reading.txt", Data(String(repeating: "line\n", count: 1000).utf8))
+        let controller = MainWindowController()
+        defer { close(controller) }
+        let tab = TabSession(path: url.path, selection: 5, selectionLength: 0, scrollX: 0, scrollY: 1800)
+        let window = WindowSession(frame: "", sidebarVisible: false, sidebarWidth: 200, layout: "single",
+                                   groups: [GroupSession(tabs: [tab], selected: 0)], activeGroup: 0, fullScreen: false)
+        controller.restore(window)
+        let editor = try XCTUnwrap(controller.activeEditor)
+        XCTAssertEqual(editor.scrollPosition.y, 1800, accuracy: 1)
+        XCTAssertEqual(editor.textView.selectedRange().location, 5)
+    }
+
     func testMissingBufferFilesRestoreWithoutCrashingOrLosingTheFile() throws {
         let url = try file("backed.txt", Data("on disk\n".utf8))
         var untitledName = ""

@@ -26,6 +26,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Settings loads panes on demand and opens without waiting for the
   installed font list.
 - Large selections in prose get a word count after you pause selecting.
+- Restoring a tab remembers where you were reading, even when a different
+  window width changes the way a paragraph wraps.
 - **Editing thousands of selections is faster.** Tovri draws just the
   selections and cursors on screen, and commands like Indent keep track of
   them in one pass.
