@@ -402,11 +402,11 @@ final class Settings {
     }
 
     static func monospacedFontFamilies() -> [String] {
-        let fm = NSFontManager.shared
-        return fm.availableFontFamilies.filter { family in
-            guard let members = fm.availableMembers(ofFontFamily: family), let first = members.first,
-                  let name = first[0] as? String, let font = NSFont(name: name, size: 12) else { return false }
-            return font.isFixedPitch || family.localizedCaseInsensitiveContains("mono") || family.localizedCaseInsensitiveContains("code")
+        // Core Text can enumerate fonts away from the main thread; NSFontManager cannot.
+        let families = CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? []
+        return families.filter { family in
+            let font = CTFontCreateWithName(family as CFString, 12, nil)
+            return CTFontGetSymbolicTraits(font).contains(.monoSpaceTrait) || family.localizedCaseInsensitiveContains("mono") || family.localizedCaseInsensitiveContains("code")
         }.sorted()
     }
 }

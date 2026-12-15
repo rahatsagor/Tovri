@@ -17,6 +17,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Settings loads panes on demand and opens without waiting for the
+  installed font list.
 - Large selections in prose get a word count after you pause selecting.
 - **Editing thousands of selections is faster.** Tovri draws just the
   selections and cursors on screen, and commands like Indent keep track of

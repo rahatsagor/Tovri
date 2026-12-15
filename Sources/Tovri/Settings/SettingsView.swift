@@ -1,6 +1,18 @@
+import AppKit
 import SwiftUI
 
-import AppKit
+private struct SettingsPane<Content: View>: View {
+    let build: () -> Content
+    @State private var loaded = false
+
+    var body: some View {
+        if loaded {
+            build()
+        } else {
+            Color.clear.onAppear { loaded = true }
+        }
+    }
+}
 
 /// Native toolbar-style settings window hosting SwiftUI panes.
 enum SettingsWindow {
@@ -8,8 +20,10 @@ enum SettingsWindow {
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
         let maxPaneHeight = max(320, (NSScreen.main?.visibleFrame.height ?? 900) - 120)
-        func add<V: View>(_ title: String, _ symbol: String, _ view: V, height: CGFloat) {
+        func add<V: View>(_ title: String, _ symbol: String, _ makeView: @autoclosure @escaping () -> V, height: CGFloat) {
             let clampedHeight = min(height, maxPaneHeight)
+            // Build the initial pane immediately, and the others only on first use.
+            let view = tabs.tabViewItems.isEmpty ? AnyView(makeView()) : AnyView(SettingsPane(build: makeView))
             let content: AnyView = height > clampedHeight
                 ? AnyView(ScrollView { view.frame(width: 620, height: height) })
                 : AnyView(view.frame(width: 620, height: clampedHeight))
@@ -59,7 +73,7 @@ struct AppearanceSettings: View {
     @State private var deleteError: String?
 
     private var themes: [Theme] { manager.themes }
-    private let fonts = Settings.monospacedFontFamilies()
+    @State private var fonts: [String] = []
 
     var body: some View {
         Form {
@@ -78,6 +92,7 @@ struct AppearanceSettings: View {
             Section("Font") {
                 Picker("Family", selection: $fontName) {
                     Text("SF Mono (System)").tag("")
+                    if !fontName.isEmpty && !fonts.contains(fontName) { Text(fontName).tag(fontName) }
                     ForEach(fonts, id: \.self) { Text($0).tag($0) }
                 }
                 Picker("Weight", selection: $fontWeight) {
@@ -103,6 +118,10 @@ struct AppearanceSettings: View {
         }
         .formStyle(.grouped)
         .sheet(item: $editing) { ThemeEditor(session: $0) }
+        .task {
+            guard fonts.isEmpty else { return }
+            fonts = await Task.detached(priority: .utility) { Settings.monospacedFontFamilies() }.value
+        }
     }
 
     private var customThemesSection: some View {
