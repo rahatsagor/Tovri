@@ -17,6 +17,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Large selections in prose get a word count after you pause selecting.
 - **Editing thousands of selections is faster.** Tovri draws just the
   selections and cursors on screen, and commands like Indent keep track of
   them in one pass.
@@ -45,6 +46,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Starting a selection clears the previous line highlight. Deleting a
+  selection now uses the same undoable edit as deleting multiple selections.
 - A missing recovery buffer no longer blocks backups of new work. Unreadable
   backups stay available to retry, and Tovri keeps a copy of a damaged
   session file before saving a new one.

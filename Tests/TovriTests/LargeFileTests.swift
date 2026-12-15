@@ -240,6 +240,41 @@ final class LargeFileBenchmarkTests: XCTestCase {
         TestIsolationObserver.install()
     }
 
+    func testRepeatedWrappedProseEdits() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["TOVRI_RUN_BENCHMARKS"] == "1")
+        _ = NSApplication.shared
+        let text = String(repeating: "Caf\u{e9} \u{1F4DA} \u{09AC}\u{09BE}\u{0982}\u{09B2}\u{09BE} writing. ", count: 400) + "\n"
+        let doc = Document()
+        doc.restoreBuffer(String(repeating: text, count: 100))
+        let editor = EditorView(document: doc)
+        defer { editor.close() }
+        editor.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        editor.setWordWrap(true)
+        editor.layoutSubtreeIfNeeded()
+        let tv = editor.textView
+        tv.isContinuousSpellCheckingEnabled = true
+        let length = doc.length
+        let chunk = text.utf16.count
+        var samples: [Double] = []
+        for i in 0..<40 {
+            autoreleasepool {
+                let range = NSRange(location: (i * 17 % 90) * chunk, length: chunk * 5)
+                tv.setAllSelections([range])
+                let start = ProcessInfo.processInfo.systemUptime
+                tv.deleteBackward(nil)
+                XCTAssertEqual(doc.length, length - range.length)
+                doc.undoManager.undo()
+                XCTAssertEqual(doc.length, length)
+                samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+        XCTAssertEqual(tv.string, String(repeating: text, count: 100))
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        print("BENCHMARK prose_edit_undo median_ms=\(samples.sorted()[20]) peak_process_mb=\(usage.ru_maxrss / 1_048_576)")
+    }
+
     func testManySelections() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["TOVRI_RUN_BENCHMARKS"] == "1",
                           "Set TOVRI_RUN_BENCHMARKS=1 to run the multi-selection benchmark")

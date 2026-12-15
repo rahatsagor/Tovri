@@ -51,6 +51,30 @@ final class EditorFeatureTests: XCTestCase {
         return dir
     }
 
+    func testDeleteWrappedProseSelectionAndUndo() {
+        let paragraph = String(repeating: "caf\u{e9} and \u{1F4DA}.\n", count: 350)
+        let text = "Start\n" + paragraph + "End"
+        withEditor(text) { editor in
+            editor.setWordWrap(true)
+            let tv = editor.textView
+            // Normal XCTest setup suppresses AppKit's asynchronous spell checking.
+            tv.isContinuousSpellCheckingEnabled = true
+            defer { tv.isContinuousSpellCheckingEnabled = false }
+            tv.checkTextInDocument(nil)
+            spin(0.1)
+            for forward in [false, true] {
+                XCTAssertTrue(tv.isContinuousSpellCheckingEnabled)
+                tv.setAllSelections([NSRange(location: 6, length: paragraph.utf16.count)])
+                if forward { tv.deleteForward(nil) } else { tv.deleteBackward(nil) }
+                spin(0.05)
+                XCTAssertEqual(tv.string, "Start\nEnd")
+                XCTAssertEqual(tv.selectedRange(), NSRange(location: 6, length: 0))
+                editor.document.undoManager.undo()
+                XCTAssertEqual(tv.string, text)
+            }
+        }
+    }
+
     private func file(_ name: String, _ text: String, in dir: URL) throws -> URL {
         let url = dir.appendingPathComponent(name)
         try text.write(to: url, atomically: true, encoding: .utf8)

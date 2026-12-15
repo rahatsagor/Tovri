@@ -174,7 +174,8 @@ final class EditorTextView: NSTextView {
     // MARK: Geometry helpers
 
     func rects(for range: NSRange) -> [NSRect] {
-        guard let lm = layoutManager, let tc = textContainer else { return [] }
+        guard let lm = layoutManager, let tc = textContainer,
+              range.location <= document.length, range.length <= document.length - range.location else { return [] }
         let gr = lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         var out: [NSRect] = []
         let origin = textContainerOrigin
@@ -477,7 +478,10 @@ final class EditorTextView: NSTextView {
             guard levels > 0 else { continue }
             let lr = lineRect(forCharacter: lines.start(of: line))
             guard lr.intersects(rect) else { continue }
-            for k in 0..<levels {
+            let firstGuide = max(0, Int(floor((rect.minX - x0) / max(1, step))))
+            let lastGuide = min(levels, max(0, Int(ceil((rect.maxX - x0) / max(1, step)))))
+            guard firstGuide < lastGuide else { continue }
+            for k in firstGuide..<lastGuide {
                 guides.append(CGRect(x: floor(x0 + CGFloat(k) * step), y: lr.minY, width: 1, height: lr.height))
             }
         }
@@ -517,6 +521,13 @@ final class EditorTextView: NSTextView {
     /// redrawing the viewport avoids forcing layout for distant lines.
     func invalidateCurrentLineHighlights() {
         if let lastLineHighlightRect { setNeedsDisplay(lastLineHighlightRect) }
+        if selectedRange().length > 0 && extraSelections.isEmpty {
+            // Wrapping or a scroll can move the previously painted line.
+            if lastLineHighlightRect != nil { setNeedsDisplay(visibleRect) }
+            lastLineHighlightRect = nil
+            return
+        }
+        guard selectedRange().location <= document.length else { return }
         let rect = extraSelections.isEmpty ? lineRect(forCharacter: selectedRange().location) : visibleRect
         setNeedsDisplay(rect)
         lastLineHighlightRect = rect
@@ -1213,6 +1224,7 @@ final class EditorTextView: NSTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if deleteSelectionIfNeeded() { return }
         if !extraSelections.isEmpty {
             let edits = allSelections.compactMap { r -> TextEdit? in
                 if r.length > 0 { return TextEdit(r, "") }
@@ -1258,7 +1270,17 @@ final class EditorTextView: NSTextView {
         CompletionController.shared.textDidChange(in: self)
     }
 
+    private func deleteSelectionIfNeeded() -> Bool {
+        guard extraSelections.isEmpty, !hasMarkedText(), selectedRange().length > 0 else { return false }
+        let range = selectedRange()
+        guard isEditable, NSMaxRange(range) <= document.length else { return true }
+        performEdits([TextEdit(range, "")], actionName: "Delete")
+        CompletionController.shared.hide()
+        return true
+    }
+
     override func deleteForward(_ sender: Any?) {
+        if deleteSelectionIfNeeded() { return }
         if !extraSelections.isEmpty {
             let len = document.length
             let edits = allSelections.compactMap { r -> TextEdit? in

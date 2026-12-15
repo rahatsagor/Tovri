@@ -501,6 +501,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         window.isDocumentEdited = doc?.isDirty ?? false
     }
 
+    private var selectionCount: (id: UUID, version: Int, range: NSRange, words: Int?)?
+
+    private func selectionWordCount(_ doc: Document, _ range: NSRange) -> Int? {
+        if range.length < 32_768 { return Document.countWords(doc.string, in: range) }
+        let id = doc.id, version = doc.editVersion
+        if let c = selectionCount, c.id == id, c.version == version, c.range == range { return c.words }
+        selectionCount = (id, version, range, nil)
+        // Don't copy and count the whole selection on each drag event.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak doc] in
+            guard let self, let c = self.selectionCount, c.id == id, c.version == version, c.range == range else { return }
+            guard let doc, self.activeDocument === doc, doc.editVersion == version,
+                  self.activeEditor?.textView.selectedRange() == range else {
+                self.selectionCount = nil
+                return
+            }
+            let snapshot = doc.string.substring(with: range) as NSString
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let words = Document.countWords(snapshot, in: NSRange(location: 0, length: snapshot.length))
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let c = self.selectionCount, c.id == id, c.version == version, c.range == range else { return }
+                    self.selectionCount?.words = words
+                    self.updateStatusBar()
+                }
+            }
+        }
+        return nil
+    }
+
     func updateStatusBar() {
         guard let e = activeEditor else {
             statusBar.values = folderURL == nil ? [:] : [
@@ -514,6 +542,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         let doc = e.document
         let tv = e.textView
         let primary = tv.selectedRange()
+        guard primary.location <= doc.length, primary.length <= doc.length - primary.location else { return }
         let line = doc.lines.line(containing: primary.location)
         let lineStart = doc.lines.start(of: line)
         let col = tv.visualColumn(of: primary.location, lineStart: lineStart) + 1
@@ -523,8 +552,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, EditorVi
         } else if primary.length > 0 {
             let lines = doc.lines.line(containing: NSMaxRange(primary)) - line + 1
             pos += "  ·  \(primary.length) selected" + (lines > 1 ? " (\(lines) lines)" : "")
-            if doc.isProse && primary.length < 2_000_000 {
-                let words = Document.countWords(doc.string, in: primary)
+            if doc.isProse && primary.length < 2_000_000, let words = selectionWordCount(doc, primary) {
                 pos += words == 1 ? ", 1 word" : ", \(words) words"
             }
         } else if doc.isProse, let words = doc.wordCount(updated: { [weak self] in self?.updateStatusBar() }) {
