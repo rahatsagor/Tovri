@@ -910,10 +910,45 @@ final class EditorTextView: NSTextView {
         return extra.contains(c) && c != 45
     }
 
+    // TextKit offsets are UTF-16. Classify both halves of a supplementary
+    // character together so emoji separate words and non-BMP letters don't.
+    private func isProseWordUnit(at i: Int) -> Bool {
+        let c = char(i)
+        if c < 128 { return isAlnumU(c) }
+        let scalar: Unicode.Scalar?
+        if UTF16.isLeadSurrogate(c) || UTF16.isTrailSurrogate(c) {
+            let start = UTF16.isLeadSurrogate(c) ? i : i - 1
+            let high = char(start), low = char(start + 1)
+            guard UTF16.isLeadSurrogate(high), UTF16.isTrailSurrogate(low) else { return false }
+            scalar = Unicode.Scalar(CFStringGetLongCharacterForSurrogatePair(high, low))
+        } else {
+            scalar = Unicode.Scalar(c)
+        }
+        guard let scalar, !scalar.properties.isVariationSelector else { return false }
+        // Alphanumerics includes combining marks, including dependent vowels.
+        return CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    private func isWordUnit(at i: Int, prose: Bool) -> Bool {
+        guard prose else { return isWordChar(char(i)) }
+        switch char(i) {
+        case 39, 0x2019, 0x200C, 0x200D:
+            // Apostrophes and script joiners belong only inside a word.
+            return isProseWordUnit(at: i - 1) && isProseWordUnit(at: i + 1)
+        default:
+            return isProseWordUnit(at: i)
+        }
+    }
+
+    func hasWordBoundaries(_ range: NSRange, prose: Bool) -> Bool {
+        !isWordUnit(at: range.location - 1, prose: prose) && !isWordUnit(at: NSMaxRange(range), prose: prose)
+    }
+
     func wordRange(at loc: Int, limit: Int = Int.max) -> NSRange? {
+        let prose = document.isProse
         var a = loc, b = loc
-        while a > 0 && b - a <= limit && isWordChar(char(a - 1)) { a -= 1 }
-        while b < document.length && b - a <= limit && isWordChar(char(b)) { b += 1 }
+        while a > 0 && b - a <= limit && isWordUnit(at: a - 1, prose: prose) { a -= 1 }
+        while b < document.length && b - a <= limit && isWordUnit(at: b, prose: prose) { b += 1 }
         return b > a && b - a <= limit ? NSRange(location: a, length: b - a) : nil
     }
 
@@ -1926,35 +1961,36 @@ final class EditorTextView: NSTextView {
             guard Settings.shared.highlightCaretWord, let word = wordRange(at: sel.location, limit: 120) else { return }
             sel = word
         }
-        if (caret || Settings.shared.highlightOccurrences) && sel.length <= 120 {
-            let needle = text.substring(with: sel)
-            let isWord = needle.utf16.allSatisfy { isWordChar($0) }
-            if isWord {
-                let vis = visibleCharacterRange
-                let len = document.length
-                var start = min(len, max(0, vis.location - 200))
-                var end = min(len, NSMaxRange(vis) + 200)
-                // TextKit can report an entire multi-megabyte line for a narrow viewport.
-                if end - start > 64_000 && !tovriLayoutManager.hasGaps {
-                    let viewport = visibleRect
-                    let left = characterIndexForInsertion(at: CGPoint(x: viewport.minX, y: viewport.minY))
-                    let right = characterIndexForInsertion(at: CGPoint(x: viewport.maxX, y: viewport.maxY))
-                    start = max(start, max(0, min(left, right) - 200))
-                    end = min(end, min(len, max(left, right)) + 200)
-                }
-                guard start < end else { return }
-                var search = NSRange(location: start, length: end - start)
-                var found: [NSRange] = []
-                while search.length > 0 && found.count < 1000 {
-                    let r = text.range(of: needle, options: .literal, range: search)
-                    if r.location == NSNotFound { break }
-                    if !isWordChar(char(r.location - 1)) && !isWordChar(char(NSMaxRange(r))) && r != sel { found.append(r) }
-                    let next = NSMaxRange(r)
-                    search = NSRange(location: next, length: end - next)
-                }
-                occurrenceRanges = found
-            }
+        guard (caret || Settings.shared.highlightOccurrences), sel.length <= 120 else { return }
+        let prose = document.isProse
+        if !caret {
+            guard (sel.location..<NSMaxRange(sel)).allSatisfy({ isWordUnit(at: $0, prose: prose) }) else { return }
+            if prose && (!isProseWordUnit(at: sel.location) || !isProseWordUnit(at: NSMaxRange(sel) - 1)) { return }
         }
+        let needle = text.substring(with: sel)
+        let vis = visibleCharacterRange
+        let len = document.length
+        var start = min(len, max(0, vis.location - 200))
+        var end = min(len, NSMaxRange(vis) + 200)
+        // TextKit can report an entire multi-megabyte line for a narrow viewport.
+        if end - start > 64_000 && !tovriLayoutManager.hasGaps {
+            let viewport = visibleRect
+            let left = characterIndexForInsertion(at: CGPoint(x: viewport.minX, y: viewport.minY))
+            let right = characterIndexForInsertion(at: CGPoint(x: viewport.maxX, y: viewport.maxY))
+            start = max(start, max(0, min(left, right) - 200))
+            end = min(end, min(len, max(left, right)) + 200)
+        }
+        guard start < end, end - start <= 64_000 else { return }
+        var search = NSRange(location: start, length: end - start)
+        var found: [NSRange] = []
+        while search.length > 0 && found.count < 1000 {
+            let r = text.range(of: needle, options: .literal, range: search)
+            if r.location == NSNotFound { break }
+            if r != sel && hasWordBoundaries(r, prose: prose) { found.append(r) }
+            let next = NSMaxRange(r)
+            search = NSRange(location: next, length: end - next)
+        }
+        occurrenceRanges = found
     }
 
     /// Drops or clamps transient selection/highlight ranges when another split pane shrinks the shared document.

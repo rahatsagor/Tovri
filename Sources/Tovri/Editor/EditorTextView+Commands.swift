@@ -433,6 +433,7 @@ extension EditorTextView {
 
     private func findOccurrence(of needle: String, after start: Int, wholeWord: Bool, excluding: [NSRange]) -> NSRange? {
         var from = min(start, len)
+        let prose = document.isProse
         var wrapped = false
         while true {
             let searchRange = wrapped ? NSRange(location: from, length: max(0, start - from)) : NSRange(location: from, length: len - from)
@@ -449,7 +450,7 @@ extension EditorTextView {
                 from = 0
                 continue
             }
-            let okWord = !wholeWord || (!isWordChar(char(r.location - 1)) && !isWordChar(char(NSMaxRange(r))))
+            let okWord = !wholeWord || hasWordBoundaries(r, prose: prose)
             if okWord && !excluding.contains(where: { $0 == r }) { return r }
             from = NSMaxRange(r)
         }
@@ -464,12 +465,13 @@ extension EditorTextView {
             whole = true
         }
         let needle = text.substring(with: primary)
+        let prose = document.isProse
         var found: [NSRange] = []
         var search = NSRange(location: 0, length: len)
         while search.length > 0 && found.count < 20_000 {
             let r = text.range(of: needle, options: .literal, range: search)
             if r.location == NSNotFound { break }
-            if !whole || (!isWordChar(char(r.location - 1)) && !isWordChar(char(NSMaxRange(r)))) { found.append(r) }
+            if !whole || hasWordBoundaries(r, prose: prose) { found.append(r) }
             search = NSRange(location: NSMaxRange(r), length: len - NSMaxRange(r))
         }
         if !found.isEmpty { setAllSelections(found, primaryLocation: primary.location) }

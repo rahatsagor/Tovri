@@ -16,7 +16,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
   interrupted startup.
 - **Pinch to zoom** around the text under the pointer. Press ⌘0 to reset.
 - **Highlight the word at the caret** elsewhere on screen without
-  selecting it first. Turn this on in Editor settings.
+  selecting it first. In prose, smart quotes and dashes separate words
+  while contractions stay together. Turn this on in Editor settings.
 - **Choose a line-ending marker** or hide it while keeping spaces and tabs
   visible.
 - **Smart quotes and smart dashes** are available separately for plain

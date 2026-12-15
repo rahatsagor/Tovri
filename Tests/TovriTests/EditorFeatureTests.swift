@@ -89,6 +89,58 @@ final class EditorFeatureTests: XCTestCase {
         }
     }
 
+    func testProseOccurrencesRespectUnicodeBoundaries() {
+        AppRuntime.defaults.set(true, forKey: Settings.Key.highlightCaretWord)
+        for (word, left, right) in [
+            ("book", "“", "”"), ("book", "‘", "’"), ("book", "—", "–"),
+            ("book", "\u{a0}", "\u{a0}"), ("book", "📚", "❤️"),
+            ("book", "❤️", "📚"), ("a\u{10400}b", "«", "»"),
+            ("café", "«", "»"), ("cafe\u{301}", "(", ")"), ("বাংলা", "“", "।”"),
+            ("日本語", "「", "」"), ("don’t", "‘", "’"), ("can't", "\"", "\"")
+        ] {
+            let prefix = left + word + right + " "
+            withEditor(prefix + word + " " + word + "s") { editor in
+                let tv = editor.textView
+                let first = NSRange(location: left.utf16.count, length: word.utf16.count)
+                let second = NSRange(location: prefix.utf16.count, length: word.utf16.count)
+                tv.setSelectedRange(NSRange(location: first.location + 1, length: 0))
+                tv.updateOccurrences()
+                XCTAssertEqual(tv.occurrenceRanges, [second], prefix)
+                tv.setSelectedRange(second)
+                tv.updateOccurrences()
+                XCTAssertEqual(tv.occurrenceRanges, [first], prefix)
+            }
+        }
+    }
+
+    func testProseOccurrencesExcludePartsOfContractions() {
+        AppRuntime.defaults.set(true, forKey: Settings.Key.highlightCaretWord)
+        withEditor("can can’t can't ‘can’") { editor in
+            let tv = editor.textView
+            tv.setSelectedRange(NSRange(location: 1, length: 0))
+            tv.updateOccurrences()
+            XCTAssertEqual(tv.occurrenceRanges, [NSRange(location: 17, length: 3)])
+            let expected = [NSRange(location: 0, length: 3)] + tv.occurrenceRanges
+            tv.selectNextOccurrence(nil)
+            tv.selectNextOccurrence(nil)
+            XCTAssertEqual(tv.allSelections, expected)
+            tv.setAllSelections([NSRange(location: 1, length: 0)])
+            tv.selectAllOccurrences(nil)
+            XCTAssertEqual(tv.allSelections, expected)
+        }
+    }
+
+    func testCaretOccurrencesKeepCodeIdentifierRules() {
+        AppRuntime.defaults.set(true, forKey: Settings.Key.highlightCaretWord)
+        withEditor("$book book $book $books") { editor in
+            editor.document.setLanguage(LanguageRegistry.shared.language(forFileName: "test.js"))
+            let tv = editor.textView
+            tv.setSelectedRange(NSRange(location: 3, length: 0))
+            tv.updateOccurrences()
+            XCTAssertEqual(tv.occurrenceRanges, [NSRange(location: 11, length: 5)])
+        }
+    }
+
     func testSmartPunctuationTurnsOffWhenSwitchingToCode() {
         AppRuntime.defaults.set(true, forKey: Settings.Key.smartQuotes)
         AppRuntime.defaults.set(true, forKey: Settings.Key.smartDashes)
